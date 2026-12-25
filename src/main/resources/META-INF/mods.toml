@@ -1,0 +1,24 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+[[mods]]
+modId="${mod_id}"
+version="${mod_version}"
+displayName="${mod_name}"
+authors="jobicade (原作者), BarryAlen777 (移植与维护)"
+displayURL="https://github.com/BarryAlen777/better-hud-Reborn"
+displayTest="IGNORE_ALL_VERSION"
+logoFile="logo.png"
+description='''Better HUD 为游戏内HUD新增了多种元素。这些新元素可多种方式自定义，自由移动，并根据需要开启或关闭。新增内容包括文字阅读器、玩家/怪物信息、雨滴和血迹效果、护甲与手持物品信息、时钟等众多功能。'''
+[[dependencies.${mod_id}]]
+modId="forge"
+mandatory=true
+versionRange="[47,)"
+ordering="NONE"
+side="BOTH"
+[[dependencies.${mod_id}]]
+modId="minecraft"
+mandatory=true
+versionRange="[${minecraft_version}]"
+ordering="NONE"
+side="BOTH"
