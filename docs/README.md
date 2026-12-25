@@ -56,7 +56,7 @@ Press **U** (default) to open the HUD configuration screen, where you can toggle
 
 ## Reporting Issues
 
-Found a bug or have a feature request? Please open an issue on the [issue tracker](../../issues) with:
+Found a bug or have a feature request? Please open an issue on the [issue tracker](https://github.com/BarryAlen777/better-hud-Reborn/issues) with:
 - A description of the problem
 - Steps to reproduce
 - Crash report / log (if applicable)
