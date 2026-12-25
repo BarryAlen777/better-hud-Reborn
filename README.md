@@ -49,6 +49,12 @@ The port inherits most HUD widgets from the original mod, including:
 - **Water Drops** – Water droplet effect on screen when raining or underwater.
 - **Hide Players** – Hides other players (optionally including yourself); players remain interactable.
 
+## New Feature: Automatic Yielding
+
+When the [Jade](https://www.curseforge.com/minecraft/mc-mods/jade) mod is detected, the mod automatically disables its own HUD features that duplicate Jade's, yielding to Jade: block names, target health bars (including overhead display), crosshair distance, and speed/jump height when aiming at horses.
+
+You can disable the **"Prefer Jade for duplicate info"** option in the settings.
+
 ## Configuration
 
 Press **U** (default) to open the HUD configuration screen, where you can toggle features, adjust positions, and customize styles. The keybind can be changed in Controls settings.
