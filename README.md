@@ -47,7 +47,6 @@ The port inherits most HUD widgets from the original mod, including:
 - **Sign Reader** – Displays sign contents in the HUD when aiming at a sign within 200 blocks.
 - **Blood Splatters** – Screen blood effect when hit, fading over time.
 - **Water Drops** – Water droplet effect on screen when raining or underwater.
-- **Hide Players** – Hides other players (optionally including yourself); players remain interactable.
 
 ## New Feature: Automatic Yielding
 
