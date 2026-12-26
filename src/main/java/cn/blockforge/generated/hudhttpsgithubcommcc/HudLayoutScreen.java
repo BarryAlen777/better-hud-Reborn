@@ -1,5 +1,6 @@
 package cn.blockforge.generated.hudhttpsgithubcommcc;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -9,7 +10,9 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.network.chat.Component;
+import org.lwjgl.opengl.GL11;
 import net.minecraft.util.Mth;
 import org.lwjgl.glfw.GLFW;
 import cn.blockforge.generated.hudhttpsgithubcommcc.HudCanvas.Box;
@@ -20,17 +23,31 @@ import static cn.blockforge.generated.hudhttpsgithubcommcc.HudSettings.*;
 
 final class HudLayoutScreen extends Screen {
     private static final int PANEL_BOTTOM = 89;
+    private static final int SNAP_DISTANCE = 4, NEIGHBOR_GAP = 2;
+    private static final int SCREEN_GUIDE = 0xF058E8FF, WIDGET_GUIDE = 0xFFFFD479;
     private static final List<Widget> MOVABLE = Arrays.stream(Widget.values()).filter(w -> w.x != null).toList();
     private final Screen parent;
     private final Map<Widget, Box> live = new LinkedHashMap<>();
+    private HudEditorPreview preview;
     private Widget selected;
     private Box selectedBox;
     private Drag drag;
+    private Snap snapX, snapY;
     private boolean controls = true, dirty;
     private int panelX, panelWidth;
     private Button name, anchor, smaller, scale, larger;
 
     private record Drag(Box box, double startX, double startY, int offsetX, int offsetY) {}
+
+    private enum Edge {
+        START, CENTER, END;
+
+        int offset(int size) {
+            return switch (this) { case START -> 0; case CENTER -> size / 2; case END -> size; };
+        }
+    }
+
+    private record Snap(int position, Edge moving, Widget target, Edge reference, int gap) {}
 
     HudLayoutScreen(Screen parent, Widget initial) {
         super(tr("editor"));
@@ -39,8 +56,10 @@ final class HudLayoutScreen extends Screen {
     }
 
     @Override protected void init() {
+        live.clear();
+        if (preview == null) preview = new HudEditorPreview(minecraft);
         selectedBox = null;
-        drag = null;
+        stopDrag();
         name = anchor = smaller = scale = larger = null;
         if (!controls) return;
         panelWidth = Math.min(306, width - 12);
@@ -75,6 +94,7 @@ final class HudLayoutScreen extends Screen {
     }
 
     private void select(Widget widget) {
+        stopDrag();
         selected = widget;
         selectedBox = live.get(widget);
         if (name != null) name.setMessage(widget.label());
@@ -102,7 +122,7 @@ final class HudLayoutScreen extends Screen {
     private void setScale(int percent) {
         int next = Mth.clamp(percent, MIN_SCALE, MAX_SCALE);
         if (next == selected.scalePercent()) return;
-        drag = null;
+        stopDrag();
         selected.scale.set(next);
         changed();
     }
@@ -116,11 +136,13 @@ final class HudLayoutScreen extends Screen {
     }
 
     private void reset() {
+        stopDrag();
         HudPosition.reset(selected);
         changed();
     }
 
     private void cycleAnchor() {
+        stopDrag();
         Anchor current = selected.anchor();
         selected.anchor.set(current.ordinal() >= Anchor.BOTTOM_RIGHT.ordinal() ? Anchor.AUTO : Anchor.values()[current.ordinal() + 1]);
         HudOptions.detach(selected);
@@ -139,10 +161,10 @@ final class HudLayoutScreen extends Screen {
         if (widget.x != null) live.merge(widget, box, Box::union);
     }
 
-    void beginFrame() { live.clear(); }
+    HudEditorPreview preview() { return preview; }
 
     private Box placeholder(GuiGraphics g) {
-        if (selected.group == Group.VANILLA) return HudVanilla.previewBox(selected, minecraft, width, height);
+        if (selected.group == Group.VANILLA) return preview.position(selected, width, height);
         int w = Math.max(36, font.width(selected.label()) + 12);
         int h = font.lineHeight + 5;
         switch (selected) {
@@ -157,10 +179,44 @@ final class HudLayoutScreen extends Screen {
     }
 
     @Override public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        if (minecraft.level == null) renderBackground(g);
+        g.flush();
+        RenderSystem.setShaderColor(1F, 1F, 1F, 1F);
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.enableBlend();
+        // Keep the world color as the workspace background. Only use solid color without a world.
+        if (minecraft.level == null) {
+            g.fill(RenderType.guiOverlay(), 0, 0, width, height, 0xFF101B28);
+            g.flush();
+        }
+        // Reset depth for the previews without clearing the visible world.
+        RenderSystem.depthMask(true);
+        RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, net.minecraft.client.Minecraft.ON_OSX);
+        live.clear();
+        preview.drawVanilla(g, width, height, this);
+        ClientHud.drawPreview(g, width, height, this);
+        RenderSystem.setShaderColor(1F, 1F, 1F, 1F);
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.enableBlend();
+        var pose = g.pose();
+        pose.pushPose();
+        try {
+            // The workspace is a screen, not part of the HUD or the server's overlays.
+            pose.translate(0, 0, 500);
+            renderWorkspace(g, mouseX, mouseY, partialTick);
+            g.flush();
+        } finally {
+            pose.popPose();
+        }
+    }
+
+    private void renderWorkspace(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         boolean missing = !live.containsKey(selected);
         selectedBox = missing ? placeholder(g) : live.get(selected);
         Widget hovered = hit(mouseX, mouseY);
+        if (drag != null && !hasAltDown()) {
+            renderGuide(g, snapX, true);
+            renderGuide(g, snapY, false);
+        }
         for (var entry : live.entrySet()) {
             if (entry.getKey() != selected) outline(g, entry.getValue(), entry.getKey() == hovered ? 0xFFBCEEFF : 0x506EAAAD);
         }
@@ -169,16 +225,59 @@ final class HudLayoutScreen extends Screen {
             g.fill(box.x(), box.y(), box.x() + box.width(), box.y() + box.height(), 0xDB132230);
             String text = font.plainSubstrByWidth(selected.label().getString(), Math.max(1, box.width() - 4));
             g.enableScissor(box.x(), box.y(), box.x() + box.width(), box.y() + box.height());
-            g.drawCenteredString(font, text, box.x() + box.width() / 2, box.y() + (box.height() - font.lineHeight) / 2, 0xE5FAFF);
-            g.disableScissor();
+            try {
+                g.drawCenteredString(font, text, box.x() + box.width() / 2, box.y() + (box.height() - font.lineHeight) / 2, 0xE5FAFF);
+            } finally {
+                g.disableScissor();
+            }
         }
-        outline(g, selectedBox, drag == null ? 0xFF53E2F5 : 0xFFFFD479);
+        outline(g, selectedBox, drag == null ? 0xFF53E2F5 : WIDGET_GUIDE);
         if (controls) {
-            g.fill(panelX - 3, 3, panelX + panelWidth + 3, PANEL_BOTTOM, 0xDA101823);
-            String hint = tr(missing ? "drag_placeholder" : "drag_hint").getString();
+            g.fill(panelX - 3, 3, panelX + panelWidth + 3, PANEL_BOTTOM, 0xF0101823);
+            String hint = tr("drag_hint").getString();
             g.drawCenteredString(font, font.plainSubstrByWidth(hint, panelWidth), width / 2, 77, 0xDDEBF5);
         }
         super.render(g, mouseX, mouseY, partialTick);
+    }
+
+    private void renderGuide(GuiGraphics g, Snap snap, boolean horizontal) {
+        if (snap == null) return;
+        int axisLimit = horizontal ? width : height;
+        int spanLimit = horizontal ? height : width;
+        Box target = snap.target() == null ? null : live.get(snap.target());
+        if (snap.target() != null && target == null) return;
+        int reference = target == null ? snap.reference().offset(axisLimit) : edge(target, snap.reference(), horizontal);
+        int moving = edge(selectedBox, snap.moving(), horizontal);
+        // Half-pixel rounding and proportional positions can differ by one GUI pixel.
+        if (Math.abs(moving - reference - snap.gap()) > 1) return;
+        if (target == null) {
+            guideLine(g, horizontal, reference, axisLimit, 0, spanLimit, SCREEN_GUIDE);
+            return;
+        }
+        int targetStart = horizontal ? target.y() : target.x();
+        int targetEnd = targetStart + (horizontal ? target.height() : target.width());
+        int movingStart = horizontal ? selectedBox.y() : selectedBox.x();
+        int movingEnd = movingStart + (horizontal ? selectedBox.height() : selectedBox.width());
+        if (snap.gap() == 0) {
+            guideLine(g, horizontal, reference, axisLimit,
+                    Math.max(0, Math.min(targetStart, movingStart) - 6),
+                    Math.min(spanLimit, Math.max(targetEnd, movingEnd) + 6), WIDGET_GUIDE);
+        } else {
+            // Show both facing edges for the existing two-pixel spacing snap.
+            guideLine(g, horizontal, reference, axisLimit, Math.max(0, targetStart - 6), Math.min(spanLimit, targetEnd + 6), WIDGET_GUIDE);
+            guideLine(g, horizontal, moving, axisLimit, Math.max(0, movingStart - 6), Math.min(spanLimit, movingEnd + 6), WIDGET_GUIDE);
+        }
+    }
+
+    private static int edge(Box box, Edge edge, boolean horizontal) {
+        return horizontal ? box.x() + edge.offset(box.width()) : box.y() + edge.offset(box.height());
+    }
+
+    private static void guideLine(GuiGraphics g, boolean horizontal, int line, int limit, int start, int end, int color) {
+        if (start >= end || limit <= 0) return;
+        int at = Mth.clamp(line, 0, limit - 1);
+        if (horizontal) g.fill(at, start, at + 1, end, color);
+        else g.fill(start, at, end, at + 1, color);
     }
 
     private static void outline(GuiGraphics g, Box box, int color) {
@@ -215,24 +314,36 @@ final class HudLayoutScreen extends Screen {
         if (drag == null || button != GLFW.GLFW_MOUSE_BUTTON_LEFT) return super.mouseDragged(x, y, button, dx, dy);
         int mx = (int)Math.round(x - drag.startX()), my = (int)Math.round(y - drag.startY());
         if (mx == 0 && my == 0 && (selected.anchor().grid() || selected.anchor() == Anchor.AUTO)) return true;
-        move(drag.box(), mx, my);
+        // Live text can change size (FPS, clocks, etc.) while being dragged.
+        Box start = drag.box();
+        Box current = live.getOrDefault(selected, selectedBox != null ? selectedBox : start);
+        move(new Box(start.x(), start.y(), current.width(), current.height()), mx, my);
         return true;
     }
 
     @Override public boolean mouseReleased(double x, double y, int button) {
         if (drag != null && button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-            drag = null;
+            stopDrag();
             return true;
         }
         return super.mouseReleased(x, y, button);
+    }
+
+    private void stopDrag() {
+        drag = null;
+        snapX = snapY = null;
     }
 
     private void move(Box box, int dx, int dy) {
         int x = Mth.clamp(box.x() + dx, 0, Math.max(0, width - box.width()));
         int y = Mth.clamp(box.y() + dy, 0, Math.max(0, height - box.height()));
         if (drag != null && !hasAltDown()) {
-            x = snap(x,box.width(),width,true);
-            y = snap(y,box.height(),height,false);
+            snapX = snap(x, box.width(), width, true);
+            snapY = snap(y, box.height(), height, false);
+            if (snapX != null) x = snapX.position();
+            if (snapY != null) y = snapY.position();
+        } else {
+            snapX = snapY = null;
         }
         if (selected.anchor() == Anchor.ABSOLUTE) {
             selected.x.set(x);
@@ -249,22 +360,32 @@ final class HudLayoutScreen extends Screen {
         changed();
     }
 
-    private int snap(int position,int size,int limit,boolean horizontal) {
-        int best = position, distance = 5;
-        for (int candidate : new int[]{0,(limit - size) / 2,limit - size}) {
-            int gap = Math.abs(candidate - position);
-            if (gap < distance) { best = candidate; distance = gap; }
+    private Snap snap(int position, int size, int limit, boolean horizontal) {
+        int max = Math.max(0, limit - size);
+        Snap best = null;
+        for (Edge edge : Edge.values()) {
+            int candidate = edge.offset(limit) - edge.offset(size);
+            best = nearer(best, candidate, position, max, edge, null, edge, 0);
         }
         for (var entry : live.entrySet()) {
-            if (entry.getKey() == selected) continue;
+            Widget widget = entry.getKey();
+            if (widget == selected) continue;
             Box other = entry.getValue();
-            int start = horizontal ? other.x() : other.y(), length = horizontal ? other.width() : other.height();
-            for (int candidate : new int[]{start - size - 2,start,start + (length - size) / 2,start + length - size,start + length + 2}) {
-                int gap = Math.abs(candidate - position);
-                if (gap < distance) { best = candidate; distance = gap; }
-            }
+            int start = edge(other, Edge.START, horizontal), end = edge(other, Edge.END, horizontal);
+            best = nearer(best, start - size - NEIGHBOR_GAP, position, max, Edge.END, widget, Edge.START, -NEIGHBOR_GAP);
+            best = nearer(best, start, position, max, Edge.START, widget, Edge.START, 0);
+            best = nearer(best, edge(other, Edge.CENTER, horizontal) - size / 2, position, max, Edge.CENTER, widget, Edge.CENTER, 0);
+            best = nearer(best, end - size, position, max, Edge.END, widget, Edge.END, 0);
+            best = nearer(best, end + NEIGHBOR_GAP, position, max, Edge.START, widget, Edge.END, NEIGHBOR_GAP);
         }
-        return Mth.clamp(best,0,Math.max(0,limit - size));
+        return best;
+    }
+
+    private static Snap nearer(Snap best, int candidate, int position, int max, Edge moving, Widget target, Edge reference, int gap) {
+        int distance = Math.abs(candidate - position);
+        if (candidate < 0 || candidate > max || distance > SNAP_DISTANCE
+                || (best != null && distance >= Math.abs(best.position() - position))) return best;
+        return new Snap(candidate, moving, target, reference, gap);
     }
 
     @Override public boolean keyPressed(int key, int scanCode, int modifiers) {
@@ -282,6 +403,7 @@ final class HudLayoutScreen extends Screen {
             default -> { return super.keyPressed(key, scanCode, modifiers); }
         }
         if (selectedBox != null) {
+            stopDrag();
             int step = hasShiftDown() ? 10 : 1;
             move(selectedBox, dx * step, dy * step);
         }

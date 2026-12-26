@@ -1,5 +1,5 @@
 plugins { id 'java'; id 'net.minecraftforge.gradle' version '[6.0,6.2)' }
-version = '1.1.0-r24'
+version = '1.1.0-r33'
 group = 'cn.blockforge.generated.hudhttpsgithubcommcc'
 base { archivesName = 'Better HUD-Reborn' }
 jar { archiveVersion = '' }

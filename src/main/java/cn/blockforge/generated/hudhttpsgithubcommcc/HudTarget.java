@@ -335,9 +335,9 @@ public final class HudTarget {
                     if (current > i * 2) hud.g.blit(icons,hx,y + 11,current >= i * 2 + 2 ? 52 : 61,0,9,9);
                 }
             } else {
-                hud.g.fill(x + 4,y + 14,x + w - 4,y + 17,0xFF353638);
+                hud.g.fill(x + 4,y + 14,x + w - 4,y + 17,1,0xFF353638);
                 int bar = Math.round((w - 8) * Mth.clamp(current / Math.max(1F,max),0F,1F));
-                hud.g.fill(x + 4,y + 14,x + 4 + bar,y + 17,0xFF000000 | color);
+                if (bar > 0) hud.g.fill(x + 4,y + 14,x + 4 + bar,y + 17,2,0xFF000000 | color);
             }
         });
     }

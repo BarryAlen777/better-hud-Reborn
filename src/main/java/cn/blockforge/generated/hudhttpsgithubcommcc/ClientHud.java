@@ -21,12 +21,14 @@ import net.minecraftforge.client.ConfigScreenHandler;
 import net.minecraftforge.client.event.RegisterGuiOverlaysEvent;
 import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
 import net.minecraftforge.client.gui.overlay.ForgeGui;
+import net.minecraftforge.client.gui.overlay.VanillaGuiOverlay;
 import net.minecraftforge.client.settings.KeyConflictContext;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.ModLoadingContext;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.config.ModConfig;
 import net.minecraftforge.fml.event.lifecycle.FMLConstructModEvent;
+import org.joml.Matrix4f;
 import org.lwjgl.glfw.GLFW;
 import static cn.blockforge.generated.hudhttpsgithubcommcc.HudSettings.Widget.*;
 import static cn.blockforge.generated.hudhttpsgithubcommcc.HudOptions.*;
@@ -46,6 +48,7 @@ public final class ClientHud {
             EquipmentSlot.FEET, EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND };
     private static final HudClock GAME_CLOCK = new HudClock(false), LOCAL_CLOCK = new HudClock(true);
     private static final ItemStack ARROW_ICON = new ItemStack(Items.ARROW), BED_ICON = new ItemStack(Items.RED_BED);
+    private static final Matrix4f READOUT_DEPTH = new Matrix4f().translation(0, 0, 12).scale(1, 1, 0.1F);
 
     @SubscribeEvent public static void configure(FMLConstructModEvent event) {
         ModLoadingContext.get().registerConfig(ModConfig.Type.CLIENT, HudSettings.spec(), "betterhud-client.toml");
@@ -54,26 +57,48 @@ public final class ClientHud {
     }
     @SubscribeEvent public static void keys(RegisterKeyMappingsEvent event) { event.register(SETTINGS); event.register(TOGGLE); }
     @SubscribeEvent public static void register(RegisterGuiOverlaysEvent event) {
-        event.registerAboveAll("readouts", (gui, graphics, partialTick, width, height) -> draw(gui, graphics, width, height));
+        event.registerBelow(VanillaGuiOverlay.CHAT_PANEL.id(), "readouts",
+                (gui, graphics, partialTick, width, height) -> draw(gui, graphics, width, height));
     }
     private static void draw(ForgeGui gui, GuiGraphics graphics, int width, int height) {
         Minecraft mc = Minecraft.getInstance();
-        HudLayoutScreen editor = mc.screen instanceof HudLayoutScreen screen ? screen : null;
-        if (mc.player == null || mc.level == null || (editor == null && (!active() || mc.options.hideGui || (HIDE_DEBUG.get() && mc.options.renderDebug)))) return;
+        if (mc.player == null || mc.level == null || mc.screen instanceof HudLayoutScreen
+                || !active() || mc.options.hideGui || (HIDE_DEBUG.get() && mc.options.renderDebug)) return;
+        graphics.flush();
         gui.setupOverlayRenderState(true, true);
+        try {
+            drawReadouts(graphics, width, height, null);
+        } finally {
+            gui.setupOverlayRenderState(true, true);
+        }
+    }
+
+    static void drawPreview(GuiGraphics graphics, int width, int height, HudLayoutScreen editor) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.level == null) return;
+        drawReadouts(graphics, width, height, editor);
+    }
+
+    private static void drawReadouts(GuiGraphics graphics, int width, int height, HudLayoutScreen editor) {
         var pose = graphics.pose();
         pose.pushPose();
         try {
-            // ChatComponent draws its background at Z=50 and text at Z=100.
-            // Drawing last alone doesn't put depth-tested readouts in front of them.
-            pose.translate(0, 0, 110);
+            // Gameplay readouts stay below chat. The workspace has no chat and owns both preview layers.
+            if (editor != null) pose.translate(0, 0, 40);
+            // Compress only the depth range, without changing lighting normals on item icons.
+            pose.mulPoseMatrix(READOUT_DEPTH);
             HudCanvas hud = new HudCanvas(graphics, width, height, editor);
             if (editor == null) HudEffects.render(hud);
             readouts(hud);
-            if (!mc.player.isSpectator()) { gear(hud); experience(hud); pickups(hud); }
+            if (!(hud.preview == null ? hud.mc.player.isSpectator() : hud.preview.spectator)) {
+                gear(hud);
+                experience(hud);
+                pickups(hud);
+            }
             potions(hud);
             HudTarget.render(hud);
             hud.finish();
+            graphics.flush();
         } finally {
             pose.popPose();
         }
@@ -166,26 +191,30 @@ public final class ClientHud {
     }
     private static void gear(HudCanvas hud) {
         var player = hud.mc.player;
+        ItemStack main = gear(hud, EquipmentSlot.MAINHAND), off = gear(hud, EquipmentSlot.OFFHAND);
         if (ARROWS.on()) {
-            int arrows = HudInventory.of(player).arrows();
+            int arrows = hud.preview == null ? HudInventory.of(player).arrows() : hud.preview.arrows;
             boolean inSlot = ARROW_OVERLAY.get() && HudVanilla.arrowOverlay(hud,arrows);
-            if (!inSlot && (arrows > 0 || isArrowWeapon(player.getMainHandItem()) || isArrowWeapon(player.getOffhandItem())))
+            if (!inSlot && (arrows > 0 || isArrowWeapon(main) || isArrowWeapon(off)))
                 hud.item(ARROWS,ARROW_ICON,Integer.toString(arrows),arrows == 0 ? 0xFF6969 : 0x90E9FF);
         }
         boolean classic = CLASSIC.get();
         if (DURABILITY.on()) for (var slot : classic ? TOP_DOWN : BOTTOM_UP) {
             boolean hand = slot == EquipmentSlot.MAINHAND || slot == EquipmentSlot.OFFHAND;
             if (hand && !(classic ? CLASSIC_HANDS : ARMOR_HANDS).get()) continue;
-            var stack = player.getItemBySlot(slot);
+            var stack = gear(hud, slot);
             if (stack.isEmpty()) {
                 if (!hand && ARMOR_ALWAYS.get()) hud.badge(DURABILITY,HudCanvas.text("empty_" + slot.getName()),0x9FB4C7);
             } else if (stack.isDamageableItem()) gearRow(hud,DURABILITY,classic ? CLASSIC_GEAR : ARMOR_GEAR,stack,false);
         }
         if (HELD.on()) {
-            if (classic && HAND_OFFHAND.get()) gearRow(hud,HELD,HAND_GEAR,player.getOffhandItem(),HAND_NONTOOLS.get());
-            gearRow(hud,HELD,HAND_GEAR,player.getMainHandItem(),HAND_NONTOOLS.get());
-            if (!classic && HAND_OFFHAND.get()) gearRow(hud,HELD,HAND_GEAR,player.getOffhandItem(),HAND_NONTOOLS.get());
+            if (classic && HAND_OFFHAND.get()) gearRow(hud,HELD,HAND_GEAR,off,HAND_NONTOOLS.get());
+            gearRow(hud,HELD,HAND_GEAR,main,HAND_NONTOOLS.get());
+            if (!classic && HAND_OFFHAND.get()) gearRow(hud,HELD,HAND_GEAR,off,HAND_NONTOOLS.get());
         }
+    }
+    private static ItemStack gear(HudCanvas hud, EquipmentSlot slot) {
+        return hud.preview == null ? hud.mc.player.getItemBySlot(slot) : hud.preview.gear(slot);
     }
     private static void gearRow(HudCanvas hud,HudSettings.Widget widget,Gear options,ItemStack stack,boolean allowOthers) {
         if (stack.isEmpty() || (!allowOthers && !stack.isDamageableItem())) return;
@@ -212,15 +241,16 @@ public final class ClientHud {
         return stack.getItem() instanceof ProjectileWeaponItem weapon && weapon.getAllSupportedProjectiles().test(ARROW_ICON);
     }
     private static void pickups(HudCanvas hud) {
-        if (PICKUP.on()) for (var entry : HudActivity.pickups())
+        if (PICKUP.on()) for (var entry : hud.preview == null ? HudActivity.pickups() : hud.preview.pickups)
             hud.item(PICKUP,entry.stack(),entry.stack().getHoverName().getString() + " +" + entry.count(),0xA6F596);
     }
     private static void potions(HudCanvas hud) {
         if (!POTIONS.on()) return;
+        var activeEffects = hud.preview == null ? hud.mc.player.getActiveEffects() : hud.preview.effects;
         if (CLASSIC.get() && !EFFECT_TIME.get()) {
             for (boolean good : new boolean[]{true,false}) {
                 var icons = new ArrayList<net.minecraft.world.effect.MobEffectInstance>();
-                for (var effect : hud.mc.player.getActiveEffects())
+                for (var effect : activeEffects)
                     if (effect.showIcon() && effect.getEffect().isBeneficial() == good) icons.add(effect);
                 int columns = Math.max(1,(int)(hud.width / (POTIONS.zoom() * 38)));
                 for (int i = 0; i < icons.size(); i += columns) {
@@ -233,7 +263,7 @@ public final class ClientHud {
             }
             return;
         }
-        for (var effect : hud.mc.player.getActiveEffects()) {
+        for (var effect : activeEffects) {
             if (!effect.showIcon()) continue;
             String name = effect.getEffect().getDisplayName().getString();
             if (effect.getAmplifier() > 0) name += " " + (effect.getAmplifier() + 1);
@@ -247,9 +277,9 @@ public final class ClientHud {
         int required = player.getXpNeededForNextLevel();
         int progress = Mth.clamp((int)(player.experienceProgress * required),0,required);
         int c = color(XP,0xA6F596);
-        if (CLASSIC.get() && XP.anchor() == HudSettings.Anchor.AUTO && attachment(XP) == Attachment.NONE
+        if (hud.preview == null && CLASSIC.get() && XP.anchor() == HudSettings.Anchor.AUTO && attachment(XP) == Attachment.NONE
                 && XP.dx() == 0 && XP.dy() == 0 && EXPERIENCE.on() && player.jumpableVehicle() == null) {
-            var bar = HudVanilla.previewBox(EXPERIENCE,hud.mc,hud.width,hud.height);
+            var bar = hud.vanillaBox(EXPERIENCE);
             String left = Integer.toString(progress), right = Integer.toString(required - progress);
             int y = bar.y() + bar.height() - 6;
             hud.fullscreen(XP,() -> {

@@ -3,7 +3,9 @@ package cn.blockforge.generated.hudhttpsgithubcommcc;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.AttackIndicatorStatus;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
@@ -28,7 +30,7 @@ import static cn.blockforge.generated.hudhttpsgithubcommcc.HudOptions.*;
 
 @Mod.EventBusSubscriber(modid = GeneratedMod.MOD_ID, value = Dist.CLIENT)
 public final class HudVanilla {
-    private static final ResourceLocation TEXTURE = new ResourceLocation("minecraft", "textures/gui/widgets.png");
+    static final ResourceLocation TEXTURE = new ResourceLocation("minecraft", "textures/gui/widgets.png");
     static final ResourceLocation ICONS = new ResourceLocation("minecraft", "textures/gui/icons.png");
 
     private static final Box[] survivalBars = new Box[5];
@@ -67,30 +69,31 @@ public final class HudVanilla {
         event.setPosY(bottom);
     }
 
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void beginFrame(RenderGuiEvent.Pre event) {
         barCount = 0;
         health = null;
-        if (Minecraft.getInstance().screen instanceof HudLayoutScreen editor) editor.beginFrame();
+        // The layout screen draws its own HUD. Skip the gameplay GUI without hiding the world.
+        if (Minecraft.getInstance().screen instanceof HudLayoutScreen) event.setCanceled(true);
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void adjust(RenderGuiOverlayEvent.Pre event) {
-        var widget = HudSettings.VANILLA.get(event.getOverlay().id());
-        if (widget == null) return;
         Minecraft mc = Minecraft.getInstance();
-        if (!ClientHud.active() && !(mc.screen instanceof HudLayoutScreen)) return;
+        var overlayId = event.getOverlay().id();
+        var widget = HudSettings.VANILLA.get(overlayId);
+        if (mc.screen instanceof HudLayoutScreen) {
+            if (widget != null || VanillaGuiOverlay.CHAT_PANEL.id().equals(overlayId)) event.setCanceled(true);
+            return;
+        }
+        if (widget == null || !ClientHud.active()) return;
         if (!(mc.gui instanceof ForgeGui gui) || mc.player == null) return;
         var graphics = event.getGuiGraphics();
         int width = event.getWindow().getGuiScaledWidth(), height = event.getWindow().getGuiScaledHeight();
-        var editor = mc.screen instanceof HudLayoutScreen screen ? screen : null;
-        boolean drawCustom = editor != null || !(HIDE_DEBUG.get() && mc.options.renderDebug);
+        boolean drawCustom = !(HIDE_DEBUG.get() && mc.options.renderDebug);
         if (widget == POTION_ICONS && drawCustom && POTIONS.on() && EFFECT_HIDE_VANILLA.get()) { event.setCanceled(true); return; }
         // Don't flash the vanilla name across the durability bar when switching tools.
-        if (widget == ITEM_NAME && drawCustom && CLASSIC.get() && HELD.on() && !mc.player.isSpectator()
-                && widget.anchor() == Anchor.AUTO && widget.dx() == 0 && widget.dy() == 0 && attachment(widget) == Attachment.NONE
-                && HELD.anchor() == Anchor.AUTO && attachment(HELD) == Attachment.NONE && HELD.dx() == 0 && HELD.dy() == 0
-                && HAND_GEAR.name().get() && (HAND_NONTOOLS.get() || mc.player.getMainHandItem().isDamageableItem())) {
+        if (widget == ITEM_NAME && drawCustom && !mc.player.isSpectator() && coverItemName(mc.player.getMainHandItem())) {
             event.setCanceled(true);
             return;
         }
@@ -108,30 +111,23 @@ public final class HudVanilla {
                || attachment(OFFHAND) != Attachment.NONE || OFFHAND.dx() != 0 || OFFHAND.dy() != 0 || OFFHAND.zoom() != 1F || zoom != 1F);
         boolean adjusted = widget.anchor() != Anchor.AUTO || widget.dx() != 0 || widget.dy() != 0 || zoom != 1F
                 || side(widget) != Side.AUTO || attachment(widget) != Attachment.NONE;
-        Box base = widget.x != null && widget.on() && (editor != null || adjusted || separate) ? baseBox(widget, mc, width, height) : null;
+        Box base = widget.x != null && widget.on() && (adjusted || separate) ? baseBox(widget, mc, width, height) : null;
         Box placed = base == null ? null : previewPosition(widget,base,mc,width,height,java.util.EnumSet.noneOf(Widget.class));
-        if (editor != null && base != null && visible(widget, mc, gui)) editor.record(widget, placed);
         if (widget.on() && (widget == HEALTH || widget == ARMOR || widget == FOOD || widget == AIR || widget == MOUNT)
                 && visible(widget, mc, gui) && barCount < survivalBars.length) {
             // Capture before Forge advances the left/right stacks for the next bar.
             survivalBars[barCount++] = placed != null ? placed : baseBox(widget, mc, width, height);
             if (widget == HEALTH) health = survivalBars[barCount - 1];
         }
-        if (playerHotbar) {
-            if (editor != null || separate) {
+        if (separate) {
+            event.setCanceled(true);
+            if (!mc.options.hideGui && mc.getCameraEntity() instanceof Player player) {
+                gui.setupOverlayRenderState(true, false);
                 Box off = previewBox(OFFHAND, mc, width, height);
-                if (editor != null && OFFHAND.on() && !mc.options.hideGui && mc.getCameraEntity() instanceof Player player
-                        && !player.getOffhandItem().isEmpty()) editor.record(OFFHAND, off);
-                if (separate) {
-                    event.setCanceled(true);
-                    if (!mc.options.hideGui && mc.getCameraEntity() instanceof Player player) {
-                        gui.setupOverlayRenderState(true, false);
-                        drawHotbar(graphics, mc, player, width, height, placed, off, event.getPartialTick());
-                        if (widget.on()) post(event,graphics);
-                    }
-                    return;
-                }
+                drawHotbar(graphics, mc, player, width, height, placed, off, event.getPartialTick());
+                if (widget.on()) post(event,graphics);
             }
+            return;
         }
         if (!widget.on()) {
             event.setCanceled(true);
@@ -157,6 +153,12 @@ public final class HudVanilla {
         }
     }
 
+    static boolean coverItemName(ItemStack mainHand) {
+        return CLASSIC.get() && HELD.on() && ITEM_NAME.anchor() == Anchor.AUTO && ITEM_NAME.dx() == 0 && ITEM_NAME.dy() == 0
+                && attachment(ITEM_NAME) == Attachment.NONE && HELD.anchor() == Anchor.AUTO && attachment(HELD) == Attachment.NONE
+                && HELD.dx() == 0 && HELD.dy() == 0 && HAND_GEAR.name().get() && (HAND_NONTOOLS.get() || mainHand.isDamageableItem());
+    }
+
     private static void post(RenderGuiOverlayEvent.Pre event,GuiGraphics graphics) {
         net.minecraftforge.common.MinecraftForge.EVENT_BUS.post(new RenderGuiOverlayEvent.Post(event.getWindow(),graphics,event.getPartialTick(),event.getOverlay()));
     }
@@ -171,10 +173,19 @@ public final class HudVanilla {
     }
 
     private static Box previewPosition(Widget widget,Box base,Minecraft mc,int w,int h,java.util.EnumSet<Widget> visited) {
+        return previewPosition(widget,base,w,h,visited,key -> baseBox(key,mc,w,h),
+                mc.player != null && mc.player.jumpableVehicle() != null);
+    }
+
+    static Box editorPosition(Widget widget, int w, int h, java.util.function.Function<Widget,Box> bases, boolean riding) {
+        return previewPosition(widget,bases.apply(widget),w,h,java.util.EnumSet.noneOf(Widget.class),bases,riding);
+    }
+
+    private static Box previewPosition(Widget widget,Box base,int w,int h,java.util.EnumSet<Widget> visited,
+                                       java.util.function.Function<Widget,Box> bases,boolean riding) {
         Box box = position(widget,base,w,h);
-        if (widget == EXPERIENCE && widget.anchor() == Anchor.AUTO && !HIDE_MOUNT_XP.get() && JUMP.on()
-                && mc.player != null && mc.player.jumpableVehicle() != null) {
-            Box jump = position(JUMP,baseBox(JUMP,mc,w,h),w,h);
+        if (widget == EXPERIENCE && widget.anchor() == Anchor.AUTO && !HIDE_MOUNT_XP.get() && JUMP.on() && riding) {
+            Box jump = position(JUMP,bases.apply(JUMP),w,h);
             if (box.x() < jump.x() + jump.width() && box.x() + box.width() > jump.x()
                     && box.y() < jump.y() + jump.height() && box.y() + box.height() > jump.y())
                 box = new Box(box.x(),Math.max(0,jump.y() - box.height() - 2),box.width(),box.height());
@@ -182,12 +193,12 @@ public final class HudVanilla {
         if (visited.add(widget) && widget.anchor() != Anchor.FREE && attachment(widget) != Attachment.NONE) {
             Widget parent = Widget.valueOf(attachment(widget).name());
             if (parent.group == HudSettings.Group.VANILLA && !visited.contains(parent) && parent.on())
-                return HudCanvas.attached(widget,previewPosition(parent,baseBox(parent,mc,w,h),mc,w,h,visited),box.width(),box.height(),w,h);
+                return HudCanvas.attached(widget,previewPosition(parent,bases.apply(parent),w,h,visited,bases,riding),box.width(),box.height(),w,h);
         }
         if (widget == OFFHAND && widget.anchor() == Anchor.AUTO && HOTBAR.on()) {
-            Box hotbarBase = baseBox(HOTBAR, mc, w, h);
+            Box hotbarBase = bases.apply(HOTBAR);
             Box hotbar = visited.contains(HOTBAR) ? position(HOTBAR,hotbarBase,w,h)
-                    : previewPosition(HOTBAR,hotbarBase,mc,w,h,visited);
+                    : previewPosition(HOTBAR,hotbarBase,w,h,visited,bases,riding);
             boolean left = base.x() < w / 2;
             int x = left ? hotbar.x() - box.width() : hotbar.x() + hotbar.width();
             int y = hotbar.y() + hotbar.height() + 1 - box.height();
@@ -276,7 +287,7 @@ public final class HudVanilla {
         };
     }
 
-    private static net.minecraft.world.scores.Objective sidebar(Minecraft mc) {
+    static net.minecraft.world.scores.Objective sidebar(Minecraft mc) {
         if (mc.level == null || mc.player == null) return null;
         var board = mc.level.getScoreboard();
         var team = board.getPlayersTeam(mc.player.getScoreboardName());
@@ -320,22 +331,24 @@ public final class HudVanilla {
 
     static boolean arrowOverlay(HudCanvas hud,int arrows) {
         var p = hud.mc.player;
-        if (p == null || hud.mc.options.hideGui || hud.mc.getCameraEntity() != p) return false;
+        if (p == null || (hud.preview == null && (hud.mc.options.hideGui || hud.mc.getCameraEntity() != p))) return false;
         boolean drawn = false;
         String text = Integer.toString(arrows);
         int textWidth = hud.font.width(text);
         int color = arrows == 0 ? 0xFF6969 : color(ARROWS,0xFFFFFF);
-        if (HOTBAR.on()) {
-            Box box = previewBox(HOTBAR,hud.mc,hud.width,hud.height);
+        if (hud.preview == null ? HOTBAR.on() : hud.preview.visible(HOTBAR)) {
+            Box box = hud.vanillaBox(HOTBAR);
             for (int slot = 0; slot < 9; slot++) {
-                if (ClientHud.isArrowWeapon(p.getInventory().getItem(slot)))
+                ItemStack stack = hud.preview == null ? p.getInventory().getItem(slot) : hud.preview.hotbar(slot);
+                if (ClientHud.isArrowWeapon(stack))
                     drawn |= drawArrowCounter(hud,text,textWidth,color,box,3 + 20 * slot,3,HOTBAR.zoom());
             }
         }
-        if (OFFHAND.on() && ClientHud.isArrowWeapon(p.getOffhandItem())) {
-            Box box = previewBox(OFFHAND,hud.mc,hud.width,hud.height);
-            int itemX = p.getMainArm() == HumanoidArm.RIGHT ? 3 : 10;
-            drawn |= drawArrowCounter(hud,text,textWidth,color,box,itemX,4,OFFHAND.zoom());
+        ItemStack off = hud.preview == null ? p.getOffhandItem() : hud.preview.gear(net.minecraft.world.entity.EquipmentSlot.OFFHAND);
+        if ((hud.preview == null ? OFFHAND.on() : hud.preview.visible(OFFHAND)) && ClientHud.isArrowWeapon(off)) {
+            Box box = hud.vanillaBox(OFFHAND);
+            boolean left = hud.preview == null ? p.getMainArm() == HumanoidArm.RIGHT : hud.preview.offhandLeft;
+            drawn |= drawArrowCounter(hud,text,textWidth,color,box,left ? 3 : 10,4,OFFHAND.zoom());
         }
         return drawn;
     }
@@ -352,10 +365,13 @@ public final class HudVanilla {
         var pose = hud.g.pose();
         pose.pushPose();
         try {
-            // Keep the counter above the item icon and its vanilla durability bar.
-            pose.translate(x,y,300);
+            // Paint over the hotbar item without writing depth that could block the chat drawn next.
+            hud.g.flush();
+            pose.translate(x,y,0);
             pose.scale(zoom,zoom,1);
-            hud.g.drawString(hud.font,text,0,0,color);
+            hud.font.drawInBatch(text,0,0,0xFF000000 | color,true,pose.last().pose(),hud.g.bufferSource(),
+                    Font.DisplayMode.SEE_THROUGH,0,LightTexture.FULL_BRIGHT);
+            hud.g.flush();
         } finally {
             pose.popPose();
         }

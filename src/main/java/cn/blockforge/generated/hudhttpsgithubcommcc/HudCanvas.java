@@ -37,6 +37,7 @@ final class HudCanvas {
     private final java.util.EnumSet<Widget> resolving = java.util.EnumSet.noneOf(Widget.class);
     private record Paint(Box base, Box placed, Runnable draw) {}
     private final HudLayoutScreen editor;
+    final HudEditorPreview preview;
 
     record Box(int x, int y, int width, int height) {
         boolean contains(double px, double py) {
@@ -61,11 +62,22 @@ final class HudCanvas {
         this.width = width;
         this.height = height;
         this.editor = editor;
+        preview = editor == null ? null : editor.preview();
         gearY = height - (width < 430 ? 47 : 3);
         pickupY = height - (width < 470 ? 68 : 46);
         targetY = COMPASS.on() ? HudPosition.extent(17, COMPASS.zoom()) + 6 : 4;
-        effectY = POTION_ICONS.on() && !(POTIONS.on() && HudOptions.EFFECT_HIDE_VANILLA.get())
-                && mc.player != null && !mc.player.getActiveEffects().isEmpty() ? 54 : 3;
+        boolean vanillaEffects = preview != null ? preview.visible(POTION_ICONS)
+                : POTION_ICONS.on() && !(POTIONS.on() && HudOptions.EFFECT_HIDE_VANILLA.get())
+                && mc.player != null && !mc.player.getActiveEffects().isEmpty();
+        effectY = vanillaEffects ? 54 : 3;
+    }
+
+    Box vanillaBox(Widget widget) {
+        return preview == null ? HudVanilla.previewBox(widget,mc,width,height) : preview.position(widget,width,height);
+    }
+
+    private int bottomClearance(int x, int w) {
+        return preview == null ? HudVanilla.bottomClearance(height,x,w) : preview.bottomClearance(width,height,x,w);
     }
 
     static String text(String key, Object... args) { return Component.translatable("betterhud." + key, args).getString(); }
@@ -102,7 +114,7 @@ final class HudCanvas {
                     x = width / 2 - w - 5;
                     y = height / 2 - h - 5;
                 } else if (widget == HEAL && HEALTH.on()) {
-                    Box health = HudVanilla.healthBox(mc,width,height);
+                    Box health = preview == null ? HudVanilla.healthBox(mc,width,height) : vanillaBox(HEALTH);
                     x = health.x() < width / 2 ? health.x() - w - 5 : health.x() + health.width() + 5;
                     y = health.y() + (health.height() - h) / 2;
                 } else {
@@ -122,7 +134,7 @@ final class HudCanvas {
                         used += y - start;
                     }
                     if (edge.row() == 2 && x < width / 2 + 94 && x + w > width / 2 - 122) {
-                        int clearance = HudVanilla.bottomClearance(height,x,w);
+                        int clearance = bottomClearance(x,w);
                         Box hand = measured.get(HELD);
                         if (hand != null && hand.y() >= height / 2 && hand.x() < x + w && hand.x() + hand.width() > x)
                             clearance = Math.max(clearance,height - hand.y());
@@ -216,7 +228,7 @@ final class HudCanvas {
             Box hand = measured.get(HELD);
             if (hand != null && hand.y() >= height / 2 && hand.x() + hand.width() > left)
                 bottom = Math.max(bottom,height - hand.y());
-            if (left < width / 2 + 94) bottom = Math.max(bottom,HudVanilla.bottomClearance(height,left,width - left));
+            if (left < width / 2 + 94) bottom = Math.max(bottom,bottomClearance(left,width - left));
             int reserved = bottom + cursors.getOrDefault(Anchor.TOP_RIGHT,0) + 10;
             int room = Math.max(1,(int)((height - reserved) / zoom) / (list.get(0).height() + 1));
             if (list.size() > room) list.subList(room,list.size()).clear();
@@ -247,7 +259,7 @@ final class HudCanvas {
         if (attachment == HudOptions.Attachment.NONE) return null;
         var parent = Widget.valueOf(attachment.name());
         if (parent == widget || resolving.contains(parent) || !parent.on()) return null;
-        if (parent.group == HudSettings.Group.VANILLA) return HudVanilla.previewBox(parent,mc,width,height);
+        if (parent.group == HudSettings.Group.VANILLA) return vanillaBox(parent);
         measure(parent);
         return measured.get(parent);
     }
@@ -334,7 +346,7 @@ final class HudCanvas {
                 int y = box.y + (held ? 16 : label.isEmpty() ? 7 : 14);
                 g.fill(tx,y,tx + lineWidth,y + 2,0xFF000000);
                 int fill = remaining > 0 ? Math.max(1,Math.round(lineWidth * remaining)) : 0;
-                if (fill > 0) g.fill(tx,y,tx + fill,y + 1,0xFF000000 | Mth.hsvToRgb(remaining / 3F,1F,1F));
+                if (fill > 0) g.fill(tx,y,tx + fill,y + 1,1,0xFF000000 | Mth.hsvToRgb(remaining / 3F,1F,1F));
             }
         });
     }
@@ -432,8 +444,9 @@ final class HudCanvas {
             if (hasIcon) g.renderItem(icon,box.x + (left || shown.isEmpty() ? 3 : box.width - 18),box.y + 2);
             if (hasBar && box.width > 8) {
                 int x = box.x + 4, y = box.y + top;
-                g.fill(x,y,box.x + box.width - 4,y + bar,0xFF353638);
-                g.fill(x,y,x + Math.round((box.width - 8) * fraction),y + bar,0xFF000000 | color);
+                g.fill(x,y,box.x + box.width - 4,y + bar,1,0xFF353638);
+                int fill = Math.round((box.width - 8) * Mth.clamp(fraction,0F,1F));
+                if (fill > 0) g.fill(x,y,x + fill,y + bar,2,0xFF000000 | color);
             }
         });
     }
