@@ -53,6 +53,11 @@ public final class HudActivity {
         HudInventory.endTick();
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer p = mc.player;
+        if (!mc.isPaused() || p == null) {
+            HudSpeed.tick(p == null || !SPEED.on() ? null : p.getRootVehicle());
+            HudLunarCompatibility.tick(p == null || !MOON_PHASE.on() ? null : mc.level);
+            HudEnvironment.tick(p);
+        }
         trackPickups = p != null && PICKUP.on();
         var listener = mc.getConnection();
         Channel channel = listener == null ? null : listener.getConnection().channel();

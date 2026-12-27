@@ -125,6 +125,8 @@ public final class ClientHud {
                 });
             } else hud.line(COORDINATES,x + "  " + y + "  " + z,c);
         }
+        if (SPEED.on()) hud.speedometer(HudSpeed.text(),color(SPEED,0x90E9FF));
+        if (ELYTRA_FLIGHT.on()) HudElytra.render(hud);
         Required requirement = GAME_REQUIRE.get();
         if (requirement == Required.NONE && CLOCK_REQUIRED.on()) requirement = Required.INVENTORY;
         if (GAME_TIME.on() && requirement.matches(p,Items.CLOCK)) {
@@ -140,6 +142,8 @@ public final class ClientHud {
             else if (sleep) hud.item(GAME_TIME,BED_ICON,time,color(GAME_TIME,0xFFD479));
             else hud.line(GAME_TIME,time,color(GAME_TIME,0xFFD479));
         }
+        if (MOON_PHASE.on()) HudMoonPhase.render(hud);
+        HudEnvironment.render(hud);
         if (LOCAL_TIME.on()) {
             String date = "";
             if (DATE.on() || LOCAL_DATE.get()) {
@@ -172,16 +176,22 @@ public final class ClientHud {
             String burst = HudActivity.burst();
             if (burst != null) hud.badge(CPS,burst,color(CPS,0x90E9FF));
         }
-        if (CONNECTION.on() && mc.getConnection() != null) {
-            var server = mc.getCurrentServer(); var info = mc.getConnection().getPlayerInfo(p.getUUID());
+        var connection = mc.getConnection();
+        if (connection != null && CONNECTION.on()) {
+            var server = mc.getCurrentServer();
             var parts = new ArrayList<String>();
             if (!CLASSIC.get()) parts.add(server == null ? HudCanvas.text("singleplayer") : server.name);
-            if (SHOW_COUNT.get()) parts.add(HudCanvas.text("online",mc.getConnection().getOnlinePlayers().size()));
+            if (SHOW_COUNT.get()) parts.add(HudCanvas.text("online",connection.getOnlinePlayers().size()));
             if (SHOW_ADDRESS.get() && (server != null || CLASSIC.get())) parts.add(server == null ? HudCanvas.text("singleplayer") : server.ip);
-            if (SHOW_PING.get() && info != null && server != null) parts.add(info.getLatency() + " ms");
             if (CLASSIC.get()) for (String part : parts) hud.badge(CONNECTION,part,color(CONNECTION,0xFFFFFF));
             else hud.line(CONNECTION,String.join(" · ",parts),color(CONNECTION,0x90E9FF));
         }
+        if (connection != null && LATENCY.on() && !connection.getConnection().isMemoryConnection()) {
+            var info = connection.getPlayerInfo(p.getUUID());
+            if (info != null && info.getLatency() >= 0)
+                hud.line(LATENCY,HudCanvas.text("latency_value",info.getLatency()),color(LATENCY,0x90E9FF));
+        }
+        HudTpsClient.render(hud);
         if (SATURATION.on()) hud.line(SATURATION,decimal(p.getFoodData().getSaturationLevel()),color(SATURATION,0xFFD479));
         if (HEAL.on() && p.isAlive() && p.isHurt() && !p.isSpectator() && (p.hasEffect(net.minecraft.world.effect.MobEffects.REGENERATION)
                 || (p.getFoodData().getFoodLevel() >= 18 && mc.level.getGameRules().getBoolean(GameRules.RULE_NATURAL_REGENERATION))))

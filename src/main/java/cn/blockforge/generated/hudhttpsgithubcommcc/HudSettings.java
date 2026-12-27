@@ -27,6 +27,7 @@ final class HudSettings {
         DURABILITY("equipmentDurability", Group.GEAR, true), ARROWS("arrowCount", Group.GEAR, true),
         BIOME("biome", Group.READOUT, true), LIGHT("light", Group.READOUT, true),
         CPS("cps", Group.READOUT, true), CONNECTION("connection", Group.READOUT, true),
+        LATENCY("latency", Group.READOUT, true), TPS("tps", Group.READOUT, true), MSPT("mspt", Group.READOUT, true),
         SATURATION("saturation", Group.READOUT, true), HEAL("heal", Group.READOUT, true),
         INVENTORY("inventory", Group.READOUT, true),
         COMPASS("compass", Group.TARGET, true), BLOCK("block", Group.TARGET, true),
@@ -45,7 +46,10 @@ final class HudSettings {
         VIGNETTE(VanillaGuiOverlay.VIGNETTE, false), PORTAL(VanillaGuiOverlay.PORTAL, false),
         HELMET(VanillaGuiOverlay.HELMET, false),
         CLOCK_REQUIRED("clockRequired", Group.EXTRA, false), DATE("showDates", Group.EXTRA, false),
-        EXTENDED_SIGN("extendedSign", Group.EXTRA, true), BACKGROUND("background", Group.EXTRA, true);
+        EXTENDED_SIGN("extendedSign", Group.EXTRA, true), BACKGROUND("background", Group.EXTRA, true),
+        SPEED("speed", Group.READOUT, true), MOON_PHASE("moonPhase", Group.READOUT, true),
+        WEATHER("weather", Group.READOUT, true), ELYTRA_FLIGHT("elytraFlight", Group.READOUT, true),
+        SEASON("season", Group.READOUT, true), SOLAR_TERM("solarTerm", Group.READOUT, true);
 
         final String key;
         final Group group;
@@ -65,7 +69,10 @@ final class HudSettings {
         Widget(String key, Group group, boolean defaultValue, VanillaGuiOverlay overlay, boolean movable) {
             this.key = key;
             this.group = group;
-            enabled = BUILDER.define(group == Group.VANILLA ? "vanilla." + key : key, defaultValue);
+            // Keep the old latency preference and saved profiles when moving it out of Connection.
+            String enabledPath = key.equals("latency") ? "options.connection.ping"
+                    : group == Group.VANILLA ? "vanilla." + key : key;
+            enabled = BUILDER.define(enabledPath, defaultValue);
             x = movable && !key.equals("blood") && !key.equals("water") ? BUILDER.defineInRange("layout." + key + ".x", 0, -LIMIT, LIMIT) : null;
             y = x != null ? BUILDER.defineInRange("layout." + key + ".y", 0, -LIMIT, LIMIT) : null;
             anchor = x != null ? BUILDER.defineEnum("layout." + key + ".anchor", Anchor.AUTO) : null;

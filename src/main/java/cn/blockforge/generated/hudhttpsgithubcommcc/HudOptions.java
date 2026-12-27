@@ -66,8 +66,9 @@ final class HudOptions {
     enum Attachment {
         NONE, HOTBAR, HEALTH, ARMOR, FOOD, AIR, EXPERIENCE, CROSSHAIR, COMPASS,
         COORDINATES, GAME_TIME, LOCAL_TIME, FPS, DURABILITY, ARROWS, BIOME, LIGHT, CPS,
-        CONNECTION, SATURATION, HEAL, INVENTORY, BLOCK, DISTANCE, MOB, PLAYER, HORSE,
-        SIGN, HELD, POTIONS, PICKUP, XP, MOUNT, JUMP, ITEM_NAME, SCOREBOARD, POTION_ICONS, OFFHAND;
+        CONNECTION, LATENCY, SATURATION, HEAL, INVENTORY, BLOCK, DISTANCE, MOB, PLAYER, HORSE,
+        SIGN, HELD, POTIONS, PICKUP, XP, MOUNT, JUMP, ITEM_NAME, SCOREBOARD, POTION_ICONS, OFFHAND,
+        SPEED, MOON_PHASE, WEATHER, ELYTRA_FLIGHT, SEASON, SOLAR_TERM, TPS, MSPT;
         Widget widget() { return this == NONE ? null : Widget.valueOf(name()); }
     }
     private static final Map<Widget,ForgeConfigSpec.IntValue> CLASSIC_COLORS = new EnumMap<>(Widget.class);
@@ -91,7 +92,8 @@ final class HudOptions {
     static final ForgeConfigSpec.EnumValue<DateOrder> DATE_ORDER = choice(LOCAL_TIME,"dateOrder",DateOrder.MDY);
     static final ForgeConfigSpec.BooleanValue FPS_NUMBER = toggle(FPS,"numberOnly",false);
     static final ForgeConfigSpec.BooleanValue SHOW_ADDRESS = toggle(CONNECTION,"address",true),
-            SHOW_COUNT = toggle(CONNECTION,"playerCount",true), SHOW_PING = toggle(CONNECTION,"ping",true);
+            SHOW_COUNT = toggle(CONNECTION,"playerCount",true);
+    static final ForgeConfigSpec.BooleanValue SHOW_ROCKETS = toggle(ELYTRA_FLIGHT,"showRockets",true);
     static final ForgeConfigSpec.IntValue CPS_TIMEOUT = number(CPS,"timeout",3,1,30,1);
     static final ForgeConfigSpec.BooleanValue CPS_BURST = toggle(CPS,"burst",true), CPS_REMEMBER = toggle(CPS,"remember",false);
     static final ForgeConfigSpec.EnumValue<Mode> HEAL_MODE = choice(HEAL,"mode",Mode.VISUAL), DISTANCE_MODE = choice(DISTANCE,"mode",Mode.VISUAL);
@@ -137,14 +139,21 @@ final class HudOptions {
                 DURABILITY, BLOCK, BLOOD, CONNECTION, DISTANCE, FPS, INVENTORY, HEAL, HORSE, LIGHT,
                 PICKUP, PLAYER, SATURATION, SIGN, WATER, POTIONS, ARROWS, CPS, XP, HELD);
         Map<Widget,Integer> colors = new LinkedHashMap<>();
-        for (Widget w : new Widget[]{COORDINATES, CPS, CONNECTION, BLOCK, COMPASS, PLAYER}) colors.put(w, 0x90E9FF);
-        for (Widget w : new Widget[]{GAME_TIME, LIGHT, SATURATION, DISTANCE, HORSE, SIGN}) colors.put(w, 0xFFD479);
-        for (Widget w : new Widget[]{BIOME, FPS, HEAL, XP, MOB}) colors.put(w, 0xA6F596);
-        colors.put(LOCAL_TIME, 0xCEB9FF); colors.put(INVENTORY, 0xFF6969);
+        for (Widget w : new Widget[]{COORDINATES, CPS, CONNECTION, LATENCY, TPS, MSPT, BLOCK, COMPASS, PLAYER, SPEED, WEATHER, ELYTRA_FLIGHT}) colors.put(w, 0x90E9FF);
+        for (Widget w : new Widget[]{GAME_TIME, LIGHT, SATURATION, DISTANCE, HORSE, SIGN, SOLAR_TERM}) colors.put(w, 0xFFD479);
+        for (Widget w : new Widget[]{BIOME, FPS, HEAL, XP, MOB, SEASON}) colors.put(w, 0xA6F596);
+        colors.put(LOCAL_TIME, 0xCEB9FF); colors.put(INVENTORY, 0xFF6969); colors.put(MOON_PHASE, 0xFFFFFF);
         colors.forEach((w, color) -> COLORS.put(w, number(w,"color",color,0,0xFFFFFF,1)));
         for (Widget w : Widget.values()) {
-            if (w.group != HudSettings.Group.VANILLA && w.group != HudSettings.Group.EXTRA)
-                PRIORITIES.put(w, HudSettings.BUILDER.defineInRange(path(w,"drawOrder"),defaults.indexOf(w),0,Widget.values().length + 2));
+            if (w.group != HudSettings.Group.VANILLA && w.group != HudSettings.Group.EXTRA) {
+                int priority = switch (w) {
+                    case SPEED, ELYTRA_FLIGHT -> defaults.indexOf(COORDINATES);
+                    case MOON_PHASE, WEATHER, SEASON, SOLAR_TERM -> defaults.indexOf(GAME_TIME);
+                    case LATENCY, TPS, MSPT -> defaults.indexOf(CONNECTION);
+                    default -> defaults.indexOf(w);
+                };
+                PRIORITIES.put(w, HudSettings.BUILDER.defineInRange(path(w,"drawOrder"),priority,0,Widget.values().length + 2));
+            }
             if (w.x != null) {
                 if (w.group != HudSettings.Group.VANILLA) {
                     CLASSIC_COLORS.put(w,number(w,"classicColor",0xFFFFFF,0,0xFFFFFF,1));

@@ -80,6 +80,12 @@ final class HudLayoutScreen extends Screen {
         select(selected);
     }
 
+    @Override public void tick() {
+        super.tick();
+        // Refresh the shared equipment and vanilla preview, but keep its geometry stable mid-drag.
+        if (drag == null) preview = new HudEditorPreview(minecraft);
+    }
+
     private Button button(int x, int y, int w, Component text, Runnable action) {
         return addRenderableWidget(Button.builder(text, b -> action.run()).bounds(x, y, w, 20).build());
     }

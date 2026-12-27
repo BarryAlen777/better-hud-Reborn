@@ -9,6 +9,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.item.ItemStack;
@@ -374,6 +375,37 @@ final class HudCanvas {
         }
         g.fill(box.x, box.y, box.x + box.width, box.y + box.height, 0xA4081018);
         g.fill(box.x, box.y, box.x + 1, box.y + box.height, 0xB0000000 | color);
+    }
+
+    private static final ResourceLocation SPEEDOMETER = new ResourceLocation("betterhud", "textures/gui/speedometer.png");
+
+    void speedometer(String text, int color) {
+        boolean classic = HudOptions.CLASSIC.get();
+        int pad = classic ? 0 : 3, size = 16, h = size + 2 * pad;
+        var shown = measureText(text, Math.max(1, maxRowWidth(SPEED.zoom()) - size - 4 - 2 * pad));
+        row(SPEED, 2 * pad + size + 4 + shown.width(), h, box -> {
+            if (!classic) panel(box, color);
+            g.flush(); // Paint the buffered background before the immediate texture draw.
+            int x = box.x + pad, y = box.y + pad;
+            g.blit(SPEEDOMETER, x, y, 0F, 0F, size, size, size, size);
+            g.drawString(font, shown.text(), x + size + 4, box.y + (h - font.lineHeight) / 2, color);
+        });
+    }
+
+    void moonPhase(String value, boolean bloodMoon) {
+        boolean classic = HudOptions.CLASSIC.get();
+        int color = HudOptions.color(MOON_PHASE, 0xFFFFFF);
+        int pad = classic ? 0 : 3;
+        String prefix = text("moon_prefix");
+        int prefixWidth = font.width(prefix);
+        int limit = Math.max(1, maxRowWidth(MOON_PHASE.zoom()) - prefixWidth - 2 * pad);
+        var shown = measureText(value, limit);
+        row(MOON_PHASE, prefixWidth + shown.width() + 2 * pad, font.lineHeight + (classic ? 1 : 3), box -> {
+            if (!classic) panel(box, color);
+            int x = box.x + pad, y = box.y + (classic ? 1 : 2);
+            g.drawString(font, prefix, x, y, color);
+            g.drawString(font, shown.text(), x + prefixWidth, y, bloodMoon ? 0xFF5555 : color);
+        });
     }
 
     private static Language labelLanguage;

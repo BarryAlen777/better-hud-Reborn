@@ -16,7 +16,7 @@ import cn.blockforge.generated.hudhttpsgithubcommcc.HudSettings.Widget;
 import static cn.blockforge.generated.hudhttpsgithubcommcc.HudSettings.Widget.*;
 import static cn.blockforge.generated.hudhttpsgithubcommcc.HudOptions.*;
 
-/** Editor-owned examples. Geometry is recomputed on every frame, but equipment and its data do not change mid-drag. */
+/** Snapshot of live vanilla and equipment data, held stable while dragging a widget. */
 final class HudEditorPreview {
     private static final Widget[] SURVIVAL_BARS = { HEALTH, ARMOR, FOOD, AIR, MOUNT };
     private static final Matrix4f VANILLA_DEPTH = new Matrix4f().translation(0, 0, 6).scale(1, 1, .1F);

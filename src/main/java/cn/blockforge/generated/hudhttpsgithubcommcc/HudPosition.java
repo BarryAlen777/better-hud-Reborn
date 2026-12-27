@@ -20,9 +20,9 @@ final class HudPosition {
 
     static Anchor classicAnchor(Widget widget) {
         return switch (widget) {
-            case DURABILITY, SIGN, POTIONS, HEAL -> Anchor.TOP_LEFT;
+            case DURABILITY, SIGN, POTIONS, HEAL, SPEED, ELYTRA_FLIGHT -> Anchor.TOP_LEFT;
             case COMPASS, COORDINATES, BIOME, BLOCK, MOB, PLAYER, HORSE -> Anchor.TOP;
-            case GAME_TIME, LOCAL_TIME, CONNECTION, INVENTORY, XP -> Anchor.TOP_RIGHT;
+            case GAME_TIME, LOCAL_TIME, CONNECTION, LATENCY, TPS, MSPT, INVENTORY, XP, MOON_PHASE, WEATHER, SEASON, SOLAR_TERM -> Anchor.TOP_RIGHT;
             case FPS, CPS -> Anchor.BOTTOM_LEFT;
             case HELD -> Anchor.BOTTOM;
             case LIGHT, SATURATION, PICKUP, ARROWS -> Anchor.BOTTOM_RIGHT;
