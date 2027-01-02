@@ -30,14 +30,14 @@ final class HudLayoutScreen extends Screen {
     private final Map<Widget, Box> live = new LinkedHashMap<>();
     private HudEditorPreview preview;
     private Widget selected;
-    private Box selectedBox;
+    private Box selectedBox, readoutPlaceholder;
     private Drag drag;
     private Snap snapX, snapY;
     private boolean controls = true, dirty;
     private int panelX, panelWidth;
     private Button name, anchor, smaller, scale, larger;
 
-    private record Drag(Box box, double startX, double startY, int offsetX, int offsetY) {}
+    private record Drag(Box box, double startX, double startY, Map<Widget,Box> targets) {}
 
     private enum Edge {
         START, CENTER, END;
@@ -69,6 +69,7 @@ final class HudLayoutScreen extends Screen {
         button(panelX + panelWidth - 22, 6, 22, Component.literal("›"), () -> cycle(1));
         int part = (panelWidth - 4) / 3;
         anchor = button(panelX, 29, part, anchorLabel(), this::cycleAnchor);
+        anchor.setTooltip(Tooltip.create(tr("auto_yield_hint")));
         button(panelX + part + 2, 29, part, tr("reset_short"), this::reset);
         button(panelX + 2 * (part + 2), 29, panelWidth - 2 * (part + 2), tr("save_layout"), this::onClose);
         smaller = button(panelX, 52, 22, Component.literal("−"), () -> zoomBy(-SCALE_STEP));
@@ -152,6 +153,7 @@ final class HudLayoutScreen extends Screen {
         Anchor current = selected.anchor();
         selected.anchor.set(current.ordinal() >= Anchor.BOTTOM_RIGHT.ordinal() ? Anchor.AUTO : Anchor.values()[current.ordinal() + 1]);
         HudOptions.detach(selected);
+        if (selected.placementOrder != null) selected.placementOrder.set(0);
         selected.x.set(0);
         selected.y.set(0);
         changed();
@@ -167,10 +169,22 @@ final class HudLayoutScreen extends Screen {
         if (widget.x != null) live.merge(widget, box, Box::union);
     }
 
+    void reserveVanilla(HudPacking packing) {
+        live.forEach((widget,box) -> {
+            if (widget.group != Group.VANILLA || !HudVanilla.reservesSpace(widget)) return;
+            packing.reserve(box,HudVanilla.manuallyPositioned(widget));
+        });
+        // A manually positioned preview may be a placeholder (for example, armor with no gear equipped).
+        if (selected.group == Group.VANILLA && !live.containsKey(selected)
+                && HudVanilla.manuallyPositioned(selected) && HudVanilla.reservesSpace(selected)) {
+            packing.reserve(preview.position(selected,width,height),true);
+        }
+    }
     HudEditorPreview preview() { return preview; }
+    Widget selectedWidget() { return selected; }
+    void recordReadoutPlaceholder(Box box) { readoutPlaceholder = box; }
 
-    private Box placeholder(GuiGraphics g) {
-        if (selected.group == Group.VANILLA) return preview.position(selected, width, height);
+    Box readoutPlaceholderSize() {
         int w = Math.max(36, font.width(selected.label()) + 12);
         int h = font.lineHeight + 5;
         switch (selected) {
@@ -181,7 +195,14 @@ final class HudLayoutScreen extends Screen {
             case PLAYER -> { w = Math.max(w, 78); h = 31; }
             default -> { }
         }
-        return new HudCanvas(g, width, height).preview(selected, w, h);
+        return new Box(0,0,w,h);
+    }
+
+    private Box placeholder(GuiGraphics g) {
+        if (selected.group == Group.VANILLA) return preview.position(selected, width, height);
+        if (readoutPlaceholder != null) return readoutPlaceholder;
+        Box size = readoutPlaceholderSize();
+        return new HudCanvas(g,width,height,this).preview(selected,size.width(),size.height(),live.values());
     }
 
     @Override public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
@@ -198,6 +219,7 @@ final class HudLayoutScreen extends Screen {
         RenderSystem.depthMask(true);
         RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, net.minecraft.client.Minecraft.ON_OSX);
         live.clear();
+        readoutPlaceholder = null;
         preview.drawVanilla(g, width, height, this);
         ClientHud.drawPreview(g, width, height, this);
         RenderSystem.setShaderColor(1F, 1F, 1F, 1F);
@@ -312,7 +334,8 @@ final class HudLayoutScreen extends Screen {
         Box box = widget == selected ? selectedBox : live.get(widget);
         select(widget);
         selectedBox = box;
-        drag = new Drag(box, x, y, selected.dx(), selected.dy());
+        // Snap to the original positions, not the positions shifted by packing mid-drag.
+        drag = new Drag(box,x,y,new LinkedHashMap<>(live));
         return true;
     }
 
@@ -355,15 +378,25 @@ final class HudLayoutScreen extends Screen {
             selected.x.set(x);
             selected.y.set(y);
         } else if (selected.anchor() == Anchor.RELATIVE) {
-            int ox = drag == null ? selected.dx() : drag.offsetX();
-            int oy = drag == null ? selected.dy() : drag.offsetY();
-            selected.x.set(Mth.clamp(ox + x - box.x(),-Widget.LIMIT,Widget.LIMIT));
-            selected.y.set(Mth.clamp(oy + y - box.y(),-Widget.LIMIT,Widget.LIMIT));
+            Widget parent = HudOptions.attachment(selected).widget();
+            Box reference = parent == null || parent == selected || !parent.on() ? null
+                    : parent.group == Group.VANILLA ? preview.position(parent,width,height) : live.get(parent);
+            HudPosition.moveRelativeTo(selected,reference,box,x,y,width,height);
         } else {
             HudOptions.detach(selected);
             HudPosition.moveTo(selected, box, x, y, width, height);
         }
+        prioritizeSelectedPosition();
         changed();
+    }
+
+    private void prioritizeSelectedPosition() {
+        if (selected.placementOrder == null) return;
+        int highest = 0;
+        for (Widget widget : MOVABLE) {
+            if (widget != selected && widget.placementOrder != null) highest = Math.max(highest,widget.placementOrder.get());
+        }
+        if (selected.placementOrder.get() <= highest && highest < Integer.MAX_VALUE) selected.placementOrder.set(highest + 1);
     }
 
     private Snap snap(int position, int size, int limit, boolean horizontal) {
@@ -373,7 +406,7 @@ final class HudLayoutScreen extends Screen {
             int candidate = edge.offset(limit) - edge.offset(size);
             best = nearer(best, candidate, position, max, edge, null, edge, 0);
         }
-        for (var entry : live.entrySet()) {
+        for (var entry : drag.targets().entrySet()) {
             Widget widget = entry.getKey();
             if (widget == selected) continue;
             Box other = entry.getValue();

@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "minVersion": "0.8.5",
+  "package": "cn.blockforge.generated.hudhttpsgithubcommcc.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "better_hud_reborn.refmap.json",
+  "client": ["HudNetherPortalMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

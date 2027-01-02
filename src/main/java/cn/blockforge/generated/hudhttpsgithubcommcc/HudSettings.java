@@ -56,7 +56,7 @@ final class HudSettings {
         final ForgeConfigSpec.BooleanValue enabled;
         final ForgeConfigSpec.EnumValue<Anchor> anchor, point, pivot;
         static final int LIMIT = 32767;
-        final ForgeConfigSpec.IntValue x, y, scale;
+        final ForgeConfigSpec.IntValue x, y, scale, placementOrder;
 
         Widget(String key, Group group, boolean defaultValue) {
             this(key, group, defaultValue, null, (group != Group.VANILLA && group != Group.EXTRA) || key.equals("offhand"));
@@ -79,6 +79,8 @@ final class HudSettings {
             point = x != null ? BUILDER.defineEnum("layout." + key + ".point", Anchor.TOP_LEFT) : null;
             pivot = x != null ? BUILDER.defineEnum("layout." + key + ".pivot", Anchor.AUTO) : null;
             scale = x != null ? BUILDER.defineInRange("layout." + key + ".scale", DEFAULT_SCALE, MIN_SCALE, MAX_SCALE) : null;
+            placementOrder = x != null && group != Group.VANILLA
+                    ? BUILDER.defineInRange("layout." + key + ".placementOrder", 0, 0, Integer.MAX_VALUE) : null;
             if (overlay != null) VANILLA.put(overlay.id(), this);
         }
 

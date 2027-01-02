@@ -1,11 +1,22 @@
-plugins { id 'java'; id 'net.minecraftforge.gradle' version '[6.0,6.2)' }
-version = '2.0.0-r46'
+plugins {
+    id 'java'
+    id 'net.minecraftforge.gradle' version '[6.0,6.2)'
+    id 'org.spongepowered.mixin' version '0.7.38'
+}
+version = '2.0.0-r51'
 group = 'cn.blockforge.generated.hudhttpsgithubcommcc'
 base { archivesName = 'Better HUD-Reborn' }
-jar { archiveVersion = '' }
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 minecraft { mappings channel: 'official', version: '1.20.1' }
-dependencies { minecraft 'net.minecraftforge:forge:1.20.1-47.4.0' }
+dependencies {
+    minecraft 'net.minecraftforge:forge:1.20.1-47.4.0'
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+}
+mixin {
+    add sourceSets.main, 'better_hud_reborn.refmap.json'
+    config 'better_hud_reborn.mixins.json'
+}
+jar { manifest { attributes 'MixinConfigs': 'better_hud_reborn.mixins.json' } }
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 processResources {
     def props = [mod_id: 'better_hud_reborn', mod_name: 'Better HUD-Reborn', mod_version: project.version.toString().replaceFirst(/-r[0-9]+$/, ''),

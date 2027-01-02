@@ -10,6 +10,7 @@ import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.StringWidget;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -45,7 +46,10 @@ final class HudOptionScreen extends Screen {
         scrolling.clear(); labels.clear(); channels.clear();
         addRenderableWidget(Button.builder(Component.translatable("gui.done"),b -> onClose()).bounds(cx - 100,top - 25,200,20).build());
         int y = top;
-        if (widget != null && widget.x != null) y = position(y);
+        Component help = widget == null ? null : HudScreen.widgetHint(widget);
+        if (help != null) y = description(y,help);
+        // On the XP page, show the riding toggle before the layout controls.
+        if (widget != null && widget != Widget.EXPERIENCE && widget.x != null) y = position(y);
         if (widget != null && HudOptions.palette(widget) != null) y = color(y,HudOptions.palette(widget));
         List<Option> options = HudOptions.options(widget);
         boolean first = true;
@@ -53,19 +57,32 @@ final class HudOptionScreen extends Screen {
             if (!show(option)) continue;
             if (first) { y = heading(y,tr("details")); first = false; }
             int span = Math.min(290,width - 30), x = cx - span / 2;
-            label(x,y + 6,option.label(),span - 122);
+            var name = new StringWidget(x,y,Math.max(1,span - 122),20,option.label(),font).alignLeft();
+            name.active = false;
+            addScrolling(name);
             int start = cx + span / 2 - 118;
             Button value = button(start + 20,y,78,option.display(),b -> { option.change(1); b.setMessage(option.display()); });
-            button(start,y,19,Component.literal("‹"),b -> { option.change(-1); value.setMessage(option.display()); });
-            button(start + 99,y,19,Component.literal("›"),b -> { option.change(1); value.setMessage(option.display()); });
+            Button previous = button(start,y,19,Component.literal("‹"),b -> { option.change(-1); value.setMessage(option.display()); });
+            Button next = button(start + 99,y,19,Component.literal("›"),b -> { option.change(1); value.setMessage(option.display()); });
+            Component hint = option.hint();
+            if (hint != null) {
+                name.setTooltip(Tooltip.create(hint));
+                value.setTooltip(Tooltip.create(hint));
+                previous.setTooltip(Tooltip.create(hint));
+                next.setTooltip(Tooltip.create(hint));
+            }
             y += 23;
         }
-        button(cx - 100,y + 4,200,tr("reset_options"),b -> {
-            options.forEach(Option::reset);
-            if (widget != null && widget.x != null) HudPosition.reset(widget);
-            scroll = 0; rebuildWidgets();
-        });
-        limit = Math.max(0,y + 38 - height);
+        if (widget == Widget.EXPERIENCE) y = position(y);
+        if (!options.isEmpty() || widget != null && widget.x != null) {
+            button(cx - 100,y + 4,200,tr("reset_options"),b -> {
+                options.forEach(Option::reset);
+                if (widget != null && widget.x != null) HudPosition.reset(widget);
+                scroll = 0; rebuildWidgets();
+            });
+            y += 30;
+        }
+        limit = Math.max(0,y + 8 - height);
         int track = height - top - 5;
         thumb = Math.max(18,track * track / (track + limit));
         if (scroll > limit) { scroll = limit; rebuildWidgets(); return; }
@@ -217,6 +234,15 @@ final class HudOptionScreen extends Screen {
         button(cx - 100,y,20,Component.literal("‹"),b -> step.accept(-1));
         button(cx - 80,y,160,label,b -> step.accept(1));
         button(cx + 80,y,20,Component.literal("›"),b -> step.accept(1));
+    }
+    private int description(int y,Component text) {
+        int span = Math.max(1,Math.min(290,width - 30));
+        for (var line : font.split(text,span)) {
+            int row = y - scroll;
+            labels.add(g -> g.drawString(font,line,cx - span / 2,row,0xDDDDDD));
+            y += font.lineHeight + 2;
+        }
+        return y + 8;
     }
     private int heading(int y,Component name) {
         int row = y + 7 - scroll, gap = font.width(name) / 2 + 6, half = Math.min(148,cx - 18);

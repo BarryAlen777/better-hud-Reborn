@@ -33,21 +33,41 @@ public final class HudVanilla {
     static final ResourceLocation TEXTURE = new ResourceLocation("minecraft", "textures/gui/widgets.png");
     static final ResourceLocation ICONS = new ResourceLocation("minecraft", "textures/gui/icons.png");
 
-    private static final Box[] survivalBars = new Box[5];
-    private static int barCount;
-    private static Box health;
+    private static final java.util.EnumMap<Widget, Box> occupied = new java.util.EnumMap<>(Widget.class);
+    static final java.util.List<Widget> SURVIVAL_BARS = java.util.List.of(HEALTH,ARMOR,FOOD,AIR,MOUNT);
 
-    static Box healthBox(Minecraft mc, int width, int height) {
-        return health != null ? health : previewBox(HEALTH,mc,width,height);
+    public static boolean hidePortalParticles() {
+        return ClientHud.active() && !PORTAL_PARTICLES.get();
     }
 
-    // Heights already include extra heart rows, armor, air and mount health.
+    static Box occupiedBox(Widget widget) { return occupied.get(widget); }
+
+    static void reserve(HudPacking packing) {
+        occupied.forEach((widget,box) -> packing.reserve(box,manuallyPositioned(widget)));
+    }
+
+    static boolean manuallyPositioned(Widget widget) {
+        return widget.anchor() != Anchor.AUTO || widget.dx() != 0 || widget.dy() != 0
+                || side(widget) != Side.AUTO || attachment(widget) != Attachment.NONE
+                || widget == OFFHAND && HOTBAR.on() && manuallyPositioned(HOTBAR);
+    }
+
+    static boolean reservesSpace(Widget widget) {
+        return switch (widget) {
+            case HEALTH, ARMOR, AIR, MOUNT, FOOD, HOTBAR, OFFHAND, EXPERIENCE, JUMP, POTION_ICONS -> true;
+            case CROSSHAIR, SCOREBOARD -> manuallyPositioned(widget);
+            default -> false;
+        };
+    }
+
+    // Heights include extra heart rows, armor, air and mount health. Moved bars only
+    // block their own rectangles, rather than the entire column below them.
     static int bottomClearance(int height, int x, int width) {
-        int space = HOTBAR.on() ? 22 : 0;
-        for (int i = 0; i < barCount; i++) {
-            Box b = survivalBars[i];
-            if (b.y() >= height / 2 && b.x() < x + width && b.x() + b.width() > x)
-                space = Math.max(space, height - b.y());
+        int space = occupied.containsKey(HOTBAR) && !manuallyPositioned(HOTBAR) ? 22 : 0;
+        for (Widget widget : SURVIVAL_BARS) {
+            Box b = occupied.get(widget);
+            if (b != null && !manuallyPositioned(widget) && b.y() >= height / 2 && b.x() < x + width && b.x() + b.width() > x)
+                space = Math.max(space,height - b.y());
         }
         return space;
     }
@@ -56,12 +76,12 @@ public final class HudVanilla {
     public static void avoidBars(net.minecraftforge.client.event.CustomizeGuiOverlayEvent.Chat event) {
         Minecraft mc = Minecraft.getInstance();
         // Open chat uses vanilla screen coordinates for clicking links and message tags.
-        if (barCount == 0 || mc.screen instanceof net.minecraft.client.gui.screens.ChatScreen) return;
+        if (occupied.isEmpty() || mc.screen instanceof net.minecraft.client.gui.screens.ChatScreen) return;
         int right = event.getPosX() + mc.gui.getChat().getWidth() + 12;
         int bottom = event.getPosY();
-        for (int i = 0; i < barCount; i++) {
-            Box bar = survivalBars[i];
-            if (bar.x() < right && bar.x() + bar.width() > event.getPosX()
+        for (Widget widget : SURVIVAL_BARS) {
+            Box bar = occupied.get(widget);
+            if (bar != null && bar.x() < right && bar.x() + bar.width() > event.getPosX()
                     && bar.y() >= event.getWindow().getGuiScaledHeight() / 2) {
                 bottom = Math.min(bottom, bar.y() - 4);
             }
@@ -71,8 +91,7 @@ public final class HudVanilla {
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void beginFrame(RenderGuiEvent.Pre event) {
-        barCount = 0;
-        health = null;
+        occupied.clear();
         // The layout screen draws its own HUD. Skip the gameplay GUI without hiding the world.
         if (Minecraft.getInstance().screen instanceof HudLayoutScreen) event.setCanceled(true);
     }
@@ -91,7 +110,7 @@ public final class HudVanilla {
         var graphics = event.getGuiGraphics();
         int width = event.getWindow().getGuiScaledWidth(), height = event.getWindow().getGuiScaledHeight();
         boolean drawCustom = !(HIDE_DEBUG.get() && mc.options.renderDebug);
-        if (widget == POTION_ICONS && drawCustom && POTIONS.on() && EFFECT_HIDE_VANILLA.get()) { event.setCanceled(true); return; }
+        if (widget == POTION_ICONS && drawCustom && vanillaEffectIconsReplaced()) { event.setCanceled(true); return; }
         // Don't flash the vanilla name across the durability bar when switching tools.
         if (widget == ITEM_NAME && drawCustom && !mc.player.isSpectator() && coverItemName(mc.player.getMainHandItem())) {
             event.setCanceled(true);
@@ -111,19 +130,21 @@ public final class HudVanilla {
                || attachment(OFFHAND) != Attachment.NONE || OFFHAND.dx() != 0 || OFFHAND.dy() != 0 || OFFHAND.zoom() != 1F || zoom != 1F);
         boolean adjusted = widget.anchor() != Anchor.AUTO || widget.dx() != 0 || widget.dy() != 0 || zoom != 1F
                 || side(widget) != Side.AUTO || attachment(widget) != Attachment.NONE;
-        Box base = widget.x != null && widget.on() && (adjusted || separate) ? baseBox(widget, mc, width, height) : null;
+        boolean reserve = widget.on() && reservesSpace(widget) && visible(widget,mc,gui);
+        Box base = widget.x != null && widget.on() && (adjusted || separate || reserve) ? baseBox(widget,mc,width,height) : null;
         Box placed = base == null ? null : previewPosition(widget,base,mc,width,height,java.util.EnumSet.noneOf(Widget.class));
-        if (widget.on() && (widget == HEALTH || widget == ARMOR || widget == FOOD || widget == AIR || widget == MOUNT)
-                && visible(widget, mc, gui) && barCount < survivalBars.length) {
-            // Capture before Forge advances the left/right stacks for the next bar.
-            survivalBars[barCount++] = placed != null ? placed : baseBox(widget, mc, width, height);
-            if (widget == HEALTH) health = survivalBars[barCount - 1];
+        // Capture before Forge advances the left/right stacks for the next bar.
+        if (reserve && placed != null) occupied.put(widget,placed);
+        Box off = null;
+        if (playerHotbar && !mc.options.hideGui && OFFHAND.on() && mc.getCameraEntity() instanceof Player player
+                && !player.getOffhandItem().isEmpty()) {
+            off = previewBox(OFFHAND,mc,width,height);
+            occupied.put(OFFHAND,off);
         }
         if (separate) {
             event.setCanceled(true);
             if (!mc.options.hideGui && mc.getCameraEntity() instanceof Player player) {
                 gui.setupOverlayRenderState(true, false);
-                Box off = previewBox(OFFHAND, mc, width, height);
                 drawHotbar(graphics, mc, player, width, height, placed, off, event.getPartialTick());
                 if (widget.on()) post(event,graphics);
             }

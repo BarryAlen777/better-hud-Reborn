@@ -18,7 +18,6 @@ import static cn.blockforge.generated.hudhttpsgithubcommcc.HudOptions.*;
 
 /** Snapshot of live vanilla and equipment data, held stable while dragging a widget. */
 final class HudEditorPreview {
-    private static final Widget[] SURVIVAL_BARS = { HEALTH, ARMOR, FOOD, AIR, MOUNT };
     private static final Matrix4f VANILLA_DEPTH = new Matrix4f().translation(0, 0, 6).scale(1, 1, .1F);
     private final EnumMap<EquipmentSlot, ItemStack> gear = new EnumMap<>(EquipmentSlot.class);
     private final ItemStack[] hotbar = new ItemStack[9];
@@ -96,15 +95,15 @@ final class HudEditorPreview {
             case EXPERIENCE -> experience && (!riding || !HIDE_MOUNT_XP.get());
             case ITEM_NAME -> !spectator && !itemName.isEmpty() && !HudVanilla.coverItemName(gear(EquipmentSlot.MAINHAND));
             case SCOREBOARD -> !sidebar.isEmpty();
-            case POTION_ICONS -> !effects.isEmpty() && !(POTIONS.on() && EFFECT_HIDE_VANILLA.get());
+            case POTION_ICONS -> !effects.isEmpty() && !vanillaEffectIconsReplaced();
             default -> false;
         };
     }
 
     int bottomClearance(int screenW, int screenH, int x, int width) {
-        int space = visible(HOTBAR) ? 22 : 0;
-        for (Widget widget : SURVIVAL_BARS) {
-            if (!visible(widget)) continue;
+        int space = visible(HOTBAR) && !HudVanilla.manuallyPositioned(HOTBAR) ? 22 : 0;
+        for (Widget widget : HudVanilla.SURVIVAL_BARS) {
+            if (!visible(widget) || HudVanilla.manuallyPositioned(widget)) continue;
             Box b = position(widget, screenW, screenH);
             if (b.y() >= screenH / 2 && b.x() < x + width && b.x() + b.width() > x) space = Math.max(space, screenH - b.y());
         }
@@ -117,7 +116,7 @@ final class HudEditorPreview {
 
     private Box base(Widget widget, int w, int h) {
         int cx = w / 2, heartRows = (hearts + 9) / 10, mountRows = Math.max(1, (mountHearts + 9) / 10);
-        int extraHearts = (heartRows - 1) * Math.max(3, 11 - heartRows);
+        int extraHearts = (heartRows - 1) * Math.max(3, 12 - heartRows);
         int airY = h - 39 - (visible(MOUNT) ? mountRows * 10 : 0) - (visible(FOOD) ? 10 : 0);
         return switch (widget) {
             case HOTBAR -> new Box(cx - 91, h - 22, 182, 22);

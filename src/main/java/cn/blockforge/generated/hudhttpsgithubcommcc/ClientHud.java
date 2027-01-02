@@ -114,16 +114,8 @@ public final class ClientHud {
             String z = precision == 0 ? "" + pos.getZ() : decimal(p.getZ(),precision);
             int c = color(COORDINATES,0x90E9FF);
             if (SPACED.get()) for (String axis : new String[]{"X: " + x,"Y: " + y,"Z: " + z}) hud.badge(COORDINATES,axis,c);
-            else if (CLASSIC.get()) {
-                int size = Math.min(150,(int)((hud.width - 10) / COORDINATES.zoom()));
-                String coords = "X: " + x + "    Y: " + y + "    Z: " + z;
-                if (hud.font.width(coords) > size) hud.badge(COORDINATES,coords,c);
-                else hud.row(COORDINATES,size,10,box -> {
-                    hud.g.drawString(hud.font,"X: " + x,box.x(),box.y(),c);
-                    hud.g.drawCenteredString(hud.font,"Y: " + y,box.x() + size / 2,box.y(),c);
-                    hud.g.drawString(hud.font,"Z: " + z,box.x() + size - hud.font.width("Z: " + z),box.y(),c);
-                });
-            } else hud.line(COORDINATES,x + "  " + y + "  " + z,c);
+            else if (CLASSIC.get()) hud.compactCoordinateRow("X: " + x + "  Y: " + y + "  Z: " + z,c);
+            else hud.line(COORDINATES,x + "  " + y + "  " + z,c);
         }
         if (SPEED.on()) hud.speedometer(HudSpeed.text(),color(SPEED,0x90E9FF));
         if (ELYTRA_FLIGHT.on()) HudElytra.render(hud);
@@ -292,9 +284,14 @@ public final class ClientHud {
             var bar = hud.vanillaBox(EXPERIENCE);
             String left = Integer.toString(progress), right = Integer.toString(required - progress);
             int y = bar.y() + bar.height() - 6;
+            int leftWidth = hud.font.width(left), rightWidth = hud.font.width(right);
+            int rightX = bar.x() + bar.width() - rightWidth;
+            // The numbers intentionally overlay the XP bar, but other HUD widgets must still avoid them.
+            hud.reserveOverlay(new HudCanvas.Box(bar.x(),y,leftWidth + 1,hud.font.lineHeight));
+            hud.reserveOverlay(new HudCanvas.Box(rightX,y,rightWidth + 1,hud.font.lineHeight));
             hud.fullscreen(XP,() -> {
                 hud.g.drawString(hud.font,left,bar.x(),y,c);
-                hud.g.drawString(hud.font,right,bar.x() + bar.width() - hud.font.width(right),y,c);
+                hud.g.drawString(hud.font,right,rightX,y,c);
             });
         } else hud.badge(XP,HudCanvas.text("progress",progress,required,required - progress),c);
         if (XP_TOTAL.get()) {

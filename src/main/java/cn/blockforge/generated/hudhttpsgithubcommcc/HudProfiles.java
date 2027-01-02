@@ -23,6 +23,7 @@ final class HudProfiles {
             if (w.x != null) {
                 result.add(w.x); result.add(w.y); result.add(w.anchor); result.add(w.scale);
                 result.add(w.point); result.add(w.pivot);
+                if (w.placementOrder != null) result.add(w.placementOrder);
             }
             var priority = HudOptions.priority(w);
             if (priority != null) result.add(priority);
@@ -76,6 +77,9 @@ final class HudProfiles {
         Properties p = new Properties();
         try (Reader in = Files.newBufferedReader(path(name),StandardCharsets.UTF_8)) { p.load(in); }
         if (!p.containsKey(String.join(".",HudOptions.CLASSIC.getPath()))) HudOptions.CLASSIC.set(false);
+        for (Widget widget : Widget.values()) {
+            if (widget.placementOrder != null) reset(widget.placementOrder);
+        }
         for (var entry : entries()) {
             String raw = p.getProperty(String.join(".",entry.getPath()));
             if (raw != null) restore(entry,raw);

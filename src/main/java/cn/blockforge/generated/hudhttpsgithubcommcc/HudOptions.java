@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
@@ -34,10 +35,16 @@ final class HudOptions {
     enum MenuOrder { DEFAULT, ALPHABETICAL, ENABLED, DRAW_ORDER }
 
     record Option(String key, ForgeConfigSpec.ConfigValue<?> value, int min, int max, int step) {
-        Component label() { return Component.translatable("betterhud.option." + key); }
+        // Present this as "keep XP" without changing the meaning of the saved hideMount value.
+        private String labelKey() { return value == HIDE_MOUNT_XP ? "keepMountXp" : key; }
+        Component label() { return Component.translatable("betterhud.option." + labelKey()); }
+        Component hint() {
+            String translation = "betterhud.option_hint." + labelKey();
+            return I18n.exists(translation) ? Component.translatable(translation) : null;
+        }
         Component display() {
             Object current = value.get();
-            return current instanceof Boolean b ? Component.translatable(b ? "options.on" : "options.off")
+            return current instanceof Boolean b ? Component.translatable((b ^ (value == HIDE_MOUNT_XP)) ? "options.on" : "options.off")
                     : current instanceof Enum<?> e ? Component.translatable("betterhud.choice." + e.name().toLowerCase(Locale.ROOT))
                     : Component.literal(current instanceof Integer color && key.equals("color") ? String.format("#%06X", color) : current.toString());
         }
@@ -122,6 +129,7 @@ final class HudOptions {
     static final ForgeConfigSpec.IntValue BLOOD_DENSITY = number(BLOOD,"density",2,1,4,1), WATER_DENSITY = number(WATER,"density",2,1,4,1);
     static final ForgeConfigSpec.BooleanValue HIDE_MOUNT_FOOD = toggle(FOOD,"hideMount",true), HIDE_MOUNT_XP = toggle(EXPERIENCE,"hideMount",true),
             BORDER_WARNING = toggle(VIGNETTE,"borderWarning",true);
+   static final ForgeConfigSpec.BooleanValue PORTAL_PARTICLES = toggle(PORTAL,"portalParticles",true);
     static final ForgeConfigSpec.EnumValue<Attack> CROSSHAIR_ATTACK = choice(CROSSHAIR,"attack",Attack.VANILLA);
 
     record Gear(ForgeConfigSpec.BooleanValue icon, ForgeConfigSpec.BooleanValue name, ForgeConfigSpec.BooleanValue durability,
@@ -190,6 +198,7 @@ final class HudOptions {
     }
 
     static void init() {}
+    static boolean vanillaEffectIconsReplaced() { return POTIONS.on() && EFFECT_HIDE_VANILLA.get(); }
     static List<Option> options(Widget w) { return w == null ? GLOBAL : WIDGETS.getOrDefault(w,List.of()); }
     static ForgeConfigSpec.IntValue palette(Widget w) { return (CLASSIC.get() ? CLASSIC_COLORS : COLORS).get(w); }
     static int color(Widget w, int fallback) { var v = palette(w); return v == null ? fallback : v.get(); }

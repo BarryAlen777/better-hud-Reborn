@@ -20,12 +20,12 @@ final class HudPosition {
 
     static Anchor classicAnchor(Widget widget) {
         return switch (widget) {
-            case DURABILITY, SIGN, POTIONS, HEAL, SPEED, ELYTRA_FLIGHT -> Anchor.TOP_LEFT;
+            case SIGN, POTIONS, HEAL, SPEED, ELYTRA_FLIGHT -> Anchor.TOP_LEFT;
             case COMPASS, COORDINATES, BIOME, BLOCK, MOB, PLAYER, HORSE -> Anchor.TOP;
             case GAME_TIME, LOCAL_TIME, CONNECTION, LATENCY, TPS, MSPT, INVENTORY, XP, MOON_PHASE, WEATHER, SEASON, SOLAR_TERM -> Anchor.TOP_RIGHT;
             case FPS, CPS -> Anchor.BOTTOM_LEFT;
             case HELD -> Anchor.BOTTOM;
-            case LIGHT, SATURATION, PICKUP, ARROWS -> Anchor.BOTTOM_RIGHT;
+            case DURABILITY, LIGHT, SATURATION, PICKUP, ARROWS -> Anchor.BOTTOM_RIGHT;
             case DISTANCE -> Anchor.CENTER;
             default -> Anchor.AUTO;
         };
@@ -37,6 +37,7 @@ final class HudPosition {
         widget.pivot.set(Anchor.AUTO);
         HudOptions.detach(widget);
         HudOptions.setAlign(widget,HudOptions.Align.AUTO);
+        if (widget.placementOrder != null) widget.placementOrder.set(0);
         widget.x.set(0);
         widget.y.set(0);
     }
@@ -53,14 +54,23 @@ final class HudPosition {
     // Relative: match a point on the child to a point on the parent, then offset.
     // Absolute: the top left is measured in GUI pixels, not window pixels.
     static Box precise(Widget widget, Box parent, int w, int h, int screenW, int screenH) {
-        int x = widget.dx(), y = widget.dy();
-        if (widget.anchor() == Anchor.RELATIVE) {
-            Anchor a = point(widget), b = pivot(widget);
-            if (parent == null) parent = new Box(0,0,screenW,screenH);
-            x += parent.x() + parent.width() * a.column() / 2 - w * b.column() / 2;
-            y += parent.y() + parent.height() * a.row() / 2 - h * b.row() / 2;
-        }
-        return new Box(Mth.clamp(x,0,Math.max(0,screenW - w)), Mth.clamp(y,0,Math.max(0,screenH - h)),w,h);
+        Box origin = widget.anchor() == Anchor.RELATIVE
+                ? relativeOrigin(widget,parent,w,h,screenW,screenH) : new Box(0,0,w,h);
+        return new Box(Mth.clamp(origin.x() + widget.dx(),0,Math.max(0,screenW - w)),
+                Mth.clamp(origin.y() + widget.dy(),0,Math.max(0,screenH - h)),w,h);
+    }
+
+    static void moveRelativeTo(Widget widget, Box parent, Box shown, int x, int y, int width, int height) {
+        Box origin = relativeOrigin(widget,parent,shown.width(),shown.height(),width,height);
+        widget.x.set(Mth.clamp(x - origin.x(),-Widget.LIMIT,Widget.LIMIT));
+        widget.y.set(Mth.clamp(y - origin.y(),-Widget.LIMIT,Widget.LIMIT));
+    }
+
+    private static Box relativeOrigin(Widget widget, Box parent, int w, int h, int screenW, int screenH) {
+        Anchor a = point(widget), b = pivot(widget);
+        if (parent == null) parent = new Box(0,0,screenW,screenH);
+        return new Box(parent.x() + parent.width() * a.column() / 2 - w * b.column() / 2,
+                parent.y() + parent.height() * a.row() / 2 - h * b.row() / 2,w,h);
     }
 
     static Box offset(Box base, int x, int y) {

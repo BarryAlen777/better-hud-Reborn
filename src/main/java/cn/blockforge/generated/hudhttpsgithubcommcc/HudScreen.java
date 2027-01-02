@@ -56,14 +56,22 @@ final class HudScreen extends Screen {
         for (int i = page * perPage; i < entries.size() && i < (page + 1) * perPage; i++) {
             Widget widget = entries.get(i);
             int y = first + (i % perPage) * step;
-            boolean options = !HudOptions.options(widget).isEmpty();
+            Component help = widgetHint(widget);
+            boolean options = !HudOptions.options(widget).isEmpty() || help != null;
             boolean delegated = widget.on() && HudJadeCompatibility.hides(widget,preferJade);
-            Component text = delegated ? widget.label().copy().append(": ").append(tr("jade_managed").copy().withStyle(ChatFormatting.GOLD))
+            boolean replaced = widget == Widget.POTION_ICONS && widget.on() && HudOptions.vanillaEffectIconsReplaced();
+            Component text = delegated || replaced ? widget.label().copy().append(": ")
+                    .append(tr(delegated ? "jade_managed" : "effects_replaced").copy().withStyle(ChatFormatting.GOLD))
                     : state(widget.label(),widget.on());
             Button toggle = button(x - 90,y,options ? 159 : 180,text,b -> {
-                widget.enabled.set(!widget.on()); changed = true; rebuildWidgets();
+                boolean enable = replaced || !widget.on();
+                // Explicitly showing the vanilla icons takes priority over replacing them.
+                if (widget == Widget.POTION_ICONS && enable && HudOptions.vanillaEffectIconsReplaced())
+                    HudOptions.EFFECT_HIDE_VANILLA.set(false);
+                widget.enabled.set(enable); changed = true; rebuildWidgets();
             });
-            if (delegated) toggle.setTooltip(Tooltip.create(tr("jade_managed_hint")));
+            Component hint = delegated ? tr("jade_managed_hint") : replaced ? tr("effects_replaced_hint") : help;
+            if (hint != null) toggle.setTooltip(Tooltip.create(hint));
             if (options) settings(x + 70,y,widget);
         }
         button(x - 150,footer,97,tr("previous"),b -> { page--; rebuildWidgets(); }).active = page > 0;
@@ -71,8 +79,18 @@ final class HudScreen extends Screen {
     }
 
     private void settings(int x,int y,Widget widget) {
+        Component help = widget == null ? null : widgetHint(widget);
+        Component title = tr(widget == null ? "global" : "details");
         button(x,y,20,Component.literal("⚙"),b -> minecraft.setScreen(new HudOptionScreen(this,widget)))
-                .setTooltip(Tooltip.create(widget == null ? tr("global") : tr("details")));
+                .setTooltip(Tooltip.create(help == null ? title : title.copy().append("\n").append(help)));
+    }
+
+    static Component widgetHint(Widget widget) {
+        return switch (widget) {
+            case PLAYER, SCOREBOARD, POTIONS, VIGNETTE, HELMET, PORTAL, JUMP, EXPERIENCE ->
+                    Component.translatable("betterhud.hint." + widget.key);
+            default -> null;
+        };
     }
     private void sort(int x,int y,int w,MenuOrder order,Component name) {
         boolean selected = HudOptions.MENU_ORDER.get() == order;
@@ -107,6 +125,7 @@ final class HudScreen extends Screen {
     }
     private static Component tr(String key) { return Component.translatable("betterhud.screen." + key); }
     @Override public boolean mouseScrolled(double x,double y,double amount) {
+        if (amount == 0) return false;
         int next = Math.min(last,Math.max(0,page + (amount < 0 ? 1 : -1)));
         if (next == page) return false;
         page = next; rebuildWidgets(); return true;
