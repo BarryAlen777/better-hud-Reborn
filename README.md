@@ -72,3 +72,7 @@ Found a bug or have a feature request? Please open an issue on the [issue tracke
 - This is an unofficial port and is not affiliated with the original author.
 - Back up your saves before use.
 - For bug reports or feature requests, please use this port's issue tracker.
+
+## 🔗 相关链接
+- Curseforge：https://www.curseforge.com/minecraft/mc-mods/better-hud-reborn
+- MC百科：https://www.mcmod.cn/class/34194.html
