@@ -10,8 +10,8 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
-import net.minecraftforge.common.ForgeConfigSpec.ConfigValue;
-import net.minecraftforge.fml.loading.FMLPaths;
+import net.neoforged.neoforge.common.ModConfigSpec.ConfigValue;
+import net.neoforged.fml.loading.FMLPaths;
 import cn.blockforge.generated.hudhttpsgithubcommcc.HudSettings.Widget;
 
 final class HudProfiles {
@@ -23,7 +23,6 @@ final class HudProfiles {
             if (w.x != null) {
                 result.add(w.x); result.add(w.y); result.add(w.anchor); result.add(w.scale);
                 result.add(w.point); result.add(w.pivot);
-                if (w.placementOrder != null) result.add(w.placementOrder);
             }
             var priority = HudOptions.priority(w);
             if (priority != null) result.add(priority);
@@ -77,9 +76,6 @@ final class HudProfiles {
         Properties p = new Properties();
         try (Reader in = Files.newBufferedReader(path(name),StandardCharsets.UTF_8)) { p.load(in); }
         if (!p.containsKey(String.join(".",HudOptions.CLASSIC.getPath()))) HudOptions.CLASSIC.set(false);
-        for (Widget widget : Widget.values()) {
-            if (widget.placementOrder != null) reset(widget.placementOrder);
-        }
         for (var entry : entries()) {
             String raw = p.getProperty(String.join(".",entry.getPath()));
             if (raw != null) restore(entry,raw);
@@ -95,7 +91,7 @@ final class HudProfiles {
             else if (base instanceof Integer) v = Integer.valueOf(raw);
             else if (base instanceof Boolean && (raw.equals("true") || raw.equals("false"))) v = Boolean.valueOf(raw);
             else return;
-            var spec = (net.minecraftforge.common.ForgeConfigSpec.ValueSpec)HudSettings.spec().getSpec().get(entry.getPath());
+            var spec = (net.neoforged.neoforge.common.ModConfigSpec.ValueSpec)HudSettings.spec().getSpec().get(entry.getPath());
             if (spec != null && spec.test(v)) entry.set(v);
         } catch (IllegalArgumentException ignored) { /* Leave the current value alone when a profile line is invalid. */ }
     }

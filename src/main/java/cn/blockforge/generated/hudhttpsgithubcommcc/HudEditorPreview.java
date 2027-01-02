@@ -5,6 +5,7 @@ import java.util.EnumMap;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.network.chat.numbers.StyledFormat;
 import net.minecraft.util.Mth;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -65,14 +66,14 @@ final class HudEditorPreview {
         var board = HudVanilla.sidebar(mc);
         if (board == null) sidebar = List.of();
         else {
-            var scores = board.getScoreboard().getPlayerScores(board).stream()
-                    .filter(s -> !s.getOwner().startsWith("#")).toList();
             var lines = new java.util.ArrayList<String>();
             lines.add(board.getDisplayName().getString());
-            for (int i = scores.size() - 1; i >= Math.max(0, scores.size() - 15); i--) {
-                var score = scores.get(i);
-                lines.add(net.minecraft.world.scores.PlayerTeam.formatNameForTeam(board.getScoreboard().getPlayersTeam(score.getOwner()),
-                        net.minecraft.network.chat.Component.literal(score.getOwner())).getString() + "  " + score.getScore());
+            var numberFormat = board.numberFormatOrDefault(StyledFormat.SIDEBAR_DEFAULT);
+            for (var score : HudVanilla.sidebarScores(board)) {
+                String name = net.minecraft.world.scores.PlayerTeam.formatNameForTeam(
+                        board.getScoreboard().getPlayersTeam(score.owner()), score.ownerName()).getString();
+                String value = score.formatValue(numberFormat).getString();
+                lines.add(value.isEmpty() ? name : name + "  " + value);
             }
             sidebar = List.copyOf(lines);
         }
@@ -116,7 +117,7 @@ final class HudEditorPreview {
 
     private Box base(Widget widget, int w, int h) {
         int cx = w / 2, heartRows = (hearts + 9) / 10, mountRows = Math.max(1, (mountHearts + 9) / 10);
-        int extraHearts = (heartRows - 1) * Math.max(3, 12 - heartRows);
+        int extraHearts = (heartRows - 1) * Math.max(3, 11 - heartRows);
         int airY = h - 39 - (visible(MOUNT) ? mountRows * 10 : 0) - (visible(FOOD) ? 10 : 0);
         return switch (widget) {
             case HOTBAR -> new Box(cx - 91, h - 22, 182, 22);
@@ -139,7 +140,7 @@ final class HudEditorPreview {
                 yield new Box(w - width - 1, h / 2 - rows * 6, width, rows * 9 + 1);
             }
             case POTION_ICONS -> {
-                int good = (int)effects.stream().filter(e -> e.getEffect().isBeneficial()).count(), bad = effects.size() - good;
+                int good = (int)effects.stream().filter(e -> e.getEffect().value().isBeneficial()).count(), bad = effects.size() - good;
                 int width = Math.max(1, Math.max(good, bad)) * 25 - 1;
                 yield new Box(w - width - 1, (mc.isDemo() ? 16 : 1) + (good == 0 && bad > 0 ? 26 : 0), width, good > 0 && bad > 0 ? 50 : 24);
             }
@@ -150,7 +151,7 @@ final class HudEditorPreview {
     void drawVanilla(GuiGraphics g, int w, int h, HudLayoutScreen editor) {
         g.pose().pushPose();
         try {
-            g.pose().mulPoseMatrix(VANILLA_DEPTH);
+            g.pose().last().pose().mul(VANILLA_DEPTH);
             for (Widget widget : Widget.values()) {
                 if (widget.group != HudSettings.Group.VANILLA || !visible(widget)) continue;
                 Box base = base(widget, w, h), placed = position(widget, w, h);
@@ -169,29 +170,30 @@ final class HudEditorPreview {
         RenderSystem.defaultBlendFunc();
         switch (widget) {
             case HOTBAR -> {
-                g.blit(HudVanilla.TEXTURE, x, y, 0, 0, 182, 22);
-                g.blit(HudVanilla.TEXTURE, x - 1 + selectedSlot * 20, y - 1, 0, 22, 24, 22);
+                HudVanilla.drawSprite(g, "hotbar", x, y, 182, 22);
+                HudVanilla.drawSprite(g, "hotbar_selection", x - 1 + selectedSlot * 20, y - 1, 24, 23);
                 for (int i = 0; i < hotbar.length; i++) slot(g, hotbar[i], x + 3 + i * 20, y + 3);
             }
             case OFFHAND -> {
-                g.blit(HudVanilla.TEXTURE, x, y, offhandLeft ? 24 : 53, 22, 29, 24);
+                HudVanilla.drawSprite(g, offhandLeft ? "hotbar_offhand_left" : "hotbar_offhand_right", x, y, 29, 24);
                 slot(g, gear(EquipmentSlot.OFFHAND), x + (offhandLeft ? 3 : 10), y + 4);
             }
-            case CROSSHAIR -> g.blit(HudVanilla.ICONS, x, y, 0, 0, 15, 15);
-            case HEALTH -> icons(g, x, y, box.height(), hearts, health, 16, 52, 61, 0, false);
-            case ARMOR -> icons(g, x, y, 9, 10, armor, 16, 34, 25, 9, false);
-            case FOOD -> icons(g, x, y, 9, 10, food, 16, 52, 61, 27, true);
+            case CROSSHAIR -> HudVanilla.drawSprite(g, "crosshair", x, y, 15, 15);
+            case HEALTH -> icons(g, x, y, box.height(), hearts, health, "heart/container", "heart/full", "heart/half", false);
+            case ARMOR -> icons(g, x, y, 9, 10, armor, "armor_empty", "armor_full", "armor_half", false);
+            case FOOD -> icons(g, x, y, 9, 10, food, "food_empty", "food_full", "food_half", true);
             case AIR -> {
-                for (int i = 0; i < air; i++) g.blit(HudVanilla.ICONS, x + 72 - i * 8, y, 16, 18, 9, 9);
+                for (int i = 0; i < air; i++) HudVanilla.drawSprite(g, "air", x + 72 - i * 8, y, 9, 9);
             }
-            case MOUNT -> icons(g, x, y, box.height(), mountHearts, mountHealth, 52, 88, 97, 9, true);
+            case MOUNT -> icons(g, x, y, box.height(), mountHearts, mountHealth,
+                    "heart/vehicle_container", "heart/vehicle_full", "heart/vehicle_half", true);
             case JUMP, EXPERIENCE -> {
-                int row = widget == JUMP ? 84 : 64;
+                String bar = widget == JUMP ? "jump_bar" : "experience_bar";
                 int barY = y + box.height() - 5;
-                g.blit(HudVanilla.ICONS, x, barY, 0, row, 182, 5);
+                HudVanilla.drawSprite(g, bar + "_background", x, barY, 182, 5);
                 int fill = Mth.clamp((int)((widget == JUMP ? jump : progress) * 183), 0, 182);
-                if (fill > 0) g.blit(HudVanilla.ICONS, x, barY, 0, row + 5, fill, 5);
-                if (widget == EXPERIENCE && level > 0) g.drawCenteredString(mc.font, Integer.toString(level), x + 91, y - 4, 0x80FF20);
+                if (fill > 0) HudVanilla.drawProgress(g, bar + "_progress", 182, 5, 0, 0, x, barY, fill, 5);
+                if (widget == EXPERIENCE && level > 0) g.drawCenteredString(mc.font, Integer.toString(level), x + 91, y, 0x80FF20);
             }
             case ITEM_NAME -> g.drawCenteredString(mc.font, itemName, x + box.width() / 2, y + 2, 0xFFFFFF);
             case SCOREBOARD -> {
@@ -205,10 +207,10 @@ final class HudEditorPreview {
                 int good = 0, bad = 0;
                 boolean split = box.height() == 50;
                 for (var effect : effects) {
-                    boolean positive = effect.getEffect().isBeneficial();
+                    boolean positive = effect.getEffect().value().isBeneficial();
                     int left = x + box.width() - 24 - (positive ? good++ : bad++) * 25;
                     int top = y + (!positive && split ? 26 : 0);
-                    g.blit(HudVanilla.TEXTURE, left, top, 141, 166, 24, 24);
+                    HudVanilla.drawSprite(g, effect.isAmbient() ? "effect_background_ambient" : "effect_background", left, top, 24, 24);
                     g.blit(left + 3, top + 3, 0, 18, 18, mc.getMobEffectTextures().get(effect.getEffect()));
                 }
             }
@@ -222,14 +224,15 @@ final class HudEditorPreview {
         g.renderItemDecorations(mc.font, stack, x, y);
     }
 
-    private static void icons(GuiGraphics g, int x, int y, int height, int count, int points, int empty, int full, int half, int v, boolean fromRight) {
+    private static void icons(GuiGraphics g, int x, int y, int height, int count, int points,
+                              String empty, String full, String half, boolean fromRight) {
         int rows = (count + 9) / 10;
         int step = rows > 1 ? (height - 9) / (rows - 1) : 0;
         for (int i = 0; i < count; i++) {
             int left = x + (fromRight ? 9 - i % 10 : i % 10) * 8, top = y + height - 9 - i / 10 * step;
-            g.blit(HudVanilla.ICONS, left, top, empty, v, 9, 9);
+            HudVanilla.drawSprite(g, empty, left, top, 9, 9);
             int remaining = points - i * 2;
-            if (remaining > 0) g.blit(HudVanilla.ICONS, left, top, remaining > 1 ? full : half, v, 9, 9);
+            if (remaining > 0) HudVanilla.drawSprite(g, remaining > 1 ? full : half, left, top, 9, 9);
         }
     }
 }

@@ -65,9 +65,10 @@ final class HudScreen extends Screen {
                     : state(widget.label(),widget.on());
             Button toggle = button(x - 90,y,options ? 159 : 180,text,b -> {
                 boolean enable = replaced || !widget.on();
-                // Explicitly showing the vanilla icons takes priority over replacing them.
-                if (widget == Widget.POTION_ICONS && enable && HudOptions.vanillaEffectIconsReplaced())
+                // An explicit click to show the vanilla icons takes priority over the replacement option.
+                if (widget == Widget.POTION_ICONS && enable && HudOptions.vanillaEffectIconsReplaced()) {
                     HudOptions.EFFECT_HIDE_VANILLA.set(false);
+                }
                 widget.enabled.set(enable); changed = true; rebuildWidgets();
             });
             Component hint = delegated ? tr("jade_managed_hint") : replaced ? tr("effects_replaced_hint") : help;
@@ -83,14 +84,6 @@ final class HudScreen extends Screen {
         Component title = tr(widget == null ? "global" : "details");
         button(x,y,20,Component.literal("⚙"),b -> minecraft.setScreen(new HudOptionScreen(this,widget)))
                 .setTooltip(Tooltip.create(help == null ? title : title.copy().append("\n").append(help)));
-    }
-
-    static Component widgetHint(Widget widget) {
-        return switch (widget) {
-            case PLAYER, SCOREBOARD, POTIONS, VIGNETTE, HELMET, PORTAL, JUMP, EXPERIENCE ->
-                    Component.translatable("betterhud.hint." + widget.key);
-            default -> null;
-        };
     }
     private void sort(int x,int y,int w,MenuOrder order,Component name) {
         boolean selected = HudOptions.MENU_ORDER.get() == order;
@@ -123,21 +116,27 @@ final class HudScreen extends Screen {
     private Component state(Component name,boolean on) {
         return name.copy().append(": ").append(Component.translatable(on ? "options.on" : "options.off").withStyle(on ? ChatFormatting.GREEN : ChatFormatting.RED));
     }
+    static Component widgetHint(Widget widget) {
+        return switch (widget) {
+            case PLAYER, SCOREBOARD, POTIONS, VIGNETTE, HELMET, PORTAL, JUMP, EXPERIENCE ->
+                    Component.translatable("betterhud.hint." + widget.key);
+            default -> null;
+        };
+    }
     private static Component tr(String key) { return Component.translatable("betterhud.screen." + key); }
-    @Override public boolean mouseScrolled(double x,double y,double amount) {
+    @Override public boolean mouseScrolled(double x,double y,double horizontal,double amount) {
         if (amount == 0) return false;
         int next = Math.min(last,Math.max(0,page + (amount < 0 ? 1 : -1)));
         if (next == page) return false;
         page = next; rebuildWidgets(); return true;
     }
     @Override public void render(GuiGraphics g,int mouseX,int mouseY,float partial) {
-        renderBackground(g);
+        super.render(g,mouseX,mouseY,partial);
         g.drawCenteredString(font,title,width / 2,start,0xFFFFFF);
         int count = 0,total = 0;
         for (Widget w : Widget.values()) if (included(w)) { total++; if (w.on()) count++; }
         g.drawString(font,count + "/" + total,5,5,0xDDDDDD);
         g.drawCenteredString(font,(page + 1) + " / " + (last + 1),width / 2,footer + 6,0xFFFFFF);
-        super.render(g,mouseX,mouseY,partial);
     }
     @Override public void onClose() { minecraft.setScreen(parent); }
     @Override public void removed() {

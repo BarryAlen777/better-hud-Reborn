@@ -3,8 +3,13 @@ package cn.blockforge.generated.hudhttpsgithubcommcc;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.AttackIndicatorStatus;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.LayeredDraw;
+import net.minecraft.network.chat.numbers.StyledFormat;
+import net.minecraft.world.scores.DisplaySlot;
+import net.minecraft.world.scores.PlayerScoreEntry;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.network.chat.Component;
@@ -17,71 +22,102 @@ import cn.blockforge.generated.hudhttpsgithubcommcc.HudSettings.Widget;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.RenderGuiEvent;
-import net.minecraftforge.client.event.RenderGuiOverlayEvent;
-import net.minecraftforge.client.gui.overlay.ForgeGui;
-import net.minecraftforge.client.gui.overlay.VanillaGuiOverlay;
-import net.minecraftforge.eventbus.api.EventPriority;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.neoforge.client.event.CustomizeGuiOverlayEvent;
+import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import java.util.EnumSet;
 import static cn.blockforge.generated.hudhttpsgithubcommcc.HudSettings.Widget.*;
 import static cn.blockforge.generated.hudhttpsgithubcommcc.HudOptions.*;
 
-@Mod.EventBusSubscriber(modid = GeneratedMod.MOD_ID, value = Dist.CLIENT)
+@EventBusSubscriber(modid = GeneratedMod.MOD_ID, value = Dist.CLIENT)
 public final class HudVanilla {
-    static final ResourceLocation TEXTURE = new ResourceLocation("minecraft", "textures/gui/widgets.png");
-    static final ResourceLocation ICONS = new ResourceLocation("minecraft", "textures/gui/icons.png");
-
-    private static final java.util.EnumMap<Widget, Box> occupied = new java.util.EnumMap<>(Widget.class);
-    static final java.util.List<Widget> SURVIVAL_BARS = java.util.List.of(HEALTH,ARMOR,FOOD,AIR,MOUNT);
-
-    public static boolean hidePortalParticles() {
-        return ClientHud.active() && !PORTAL_PARTICLES.get();
+    private static final java.util.Map<String, ResourceLocation> SPRITES = new java.util.HashMap<>();
+    static ResourceLocation sprite(String path) {
+        return SPRITES.computeIfAbsent(path, key -> ResourceLocation.withDefaultNamespace("hud/" + key));
     }
 
-    static Box occupiedBox(Widget widget) { return occupied.get(widget); }
+    // These options affect calls inside vanilla layers, rather than the whole layer.
+    public static boolean hideVignette() { return ClientHud.active() && !VIGNETTE.on(); }
+    public static boolean hideBorderWarning() { return ClientHud.active() && !BORDER_WARNING.get(); }
+    public static boolean hideHelmet() { return ClientHud.active() && !HELMET.on(); }
+    public static boolean hidePortal() { return ClientHud.active() && !PORTAL.on(); }
+    public static boolean hidePortalParticles() { return ClientHud.active() && !PORTAL_PARTICLES.get(); }
+    public static boolean showFoodWhileRiding() { return ClientHud.active() && !HIDE_MOUNT_FOOD.get(); }
+    public static boolean showExperienceWhileRiding() { return ClientHud.active() && !HIDE_MOUNT_XP.get(); }
+
+    static void drawSprite(GuiGraphics g, String path, int x, int y, int w, int h) {
+        g.blitSprite(sprite(path), x, y, w, h);
+    }
+
+    static void drawProgress(GuiGraphics g, String path, int w, int h, int u, int v, int x, int y, int fillW, int fillH) {
+        g.blitSprite(sprite(path), w, h, u, v, x, y, fillW, fillH);
+    }
+
+    static void registerLayers(RegisterGuiLayersEvent event) {
+        Widget.values();
+        HudSettings.VANILLA.forEach((id, widget) -> event.wrapLayer(id,
+                original -> (graphics, partial) -> adjust(widget, original, graphics, partial)));
+        event.wrapLayer(VanillaGuiLayers.EXPERIENCE_LEVEL,
+                original -> (graphics, partial) -> adjust(EXPERIENCE, original, graphics, partial));
+    }
+
+    private static final java.util.EnumMap<Widget, Box> occupied = new java.util.EnumMap<>(Widget.class);
 
     static void reserve(HudPacking packing) {
-        occupied.forEach((widget,box) -> packing.reserve(box,manuallyPositioned(widget)));
+        occupied.forEach((widget, box) -> packing.reserve(box, manuallyPositioned(widget)));
     }
 
     static boolean manuallyPositioned(Widget widget) {
         return widget.anchor() != Anchor.AUTO || widget.dx() != 0 || widget.dy() != 0
-                || side(widget) != Side.AUTO || attachment(widget) != Attachment.NONE
+                || attachment(widget) != Attachment.NONE
                 || widget == OFFHAND && HOTBAR.on() && manuallyPositioned(HOTBAR);
     }
 
     static boolean reservesSpace(Widget widget) {
         return switch (widget) {
             case HEALTH, ARMOR, AIR, MOUNT, FOOD, HOTBAR, OFFHAND, EXPERIENCE, JUMP, POTION_ICONS -> true;
-            case CROSSHAIR, SCOREBOARD -> manuallyPositioned(widget);
+            case CROSSHAIR, SCOREBOARD -> widget.anchor() != Anchor.AUTO || widget.dx() != 0 || widget.dy() != 0
+                    || attachment(widget) != Attachment.NONE;
             default -> false;
         };
     }
 
-    // Heights include extra heart rows, armor, air and mount health. Moved bars only
-    // block their own rectangles, rather than the entire column below them.
+    static final Widget[] SURVIVAL_BARS = { HEALTH, ARMOR, FOOD, AIR, MOUNT };
+    private static final Box[] survivalBars = new Box[SURVIVAL_BARS.length];
+    private static int barCount;
+    private static Box health;
+
+    static Box healthBox(Minecraft mc, int width, int height) {
+        return health != null ? health : previewBox(HEALTH,mc,width,height);
+    }
+
+    // Heights already include extra heart rows, armor, air and mount health.
     static int bottomClearance(int height, int x, int width) {
-        int space = occupied.containsKey(HOTBAR) && !manuallyPositioned(HOTBAR) ? 22 : 0;
+        int space = HOTBAR.on() && !manuallyPositioned(HOTBAR) ? 22 : 0;
         for (Widget widget : SURVIVAL_BARS) {
             Box b = occupied.get(widget);
+            // Moved bars are handled by packing, not by reserving the whole area below them.
             if (b != null && !manuallyPositioned(widget) && b.y() >= height / 2 && b.x() < x + width && b.x() + b.width() > x)
-                space = Math.max(space,height - b.y());
+                space = Math.max(space, height - b.y());
         }
         return space;
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
-    public static void avoidBars(net.minecraftforge.client.event.CustomizeGuiOverlayEvent.Chat event) {
+    public static void avoidBars(CustomizeGuiOverlayEvent.Chat event) {
         Minecraft mc = Minecraft.getInstance();
         // Open chat uses vanilla screen coordinates for clicking links and message tags.
-        if (occupied.isEmpty() || mc.screen instanceof net.minecraft.client.gui.screens.ChatScreen) return;
+        if (barCount == 0 || mc.screen instanceof net.minecraft.client.gui.screens.ChatScreen) return;
         int right = event.getPosX() + mc.gui.getChat().getWidth() + 12;
         int bottom = event.getPosY();
-        for (Widget widget : SURVIVAL_BARS) {
-            Box bar = occupied.get(widget);
-            if (bar != null && bar.x() < right && bar.x() + bar.width() > event.getPosX()
+        for (int i = 0; i < barCount; i++) {
+            Box bar = survivalBars[i];
+            if (bar.x() < right && bar.x() + bar.width() > event.getPosX()
                     && bar.y() >= event.getWindow().getGuiScaledHeight() / 2) {
                 bottom = Math.min(bottom, bar.y() - 4);
             }
@@ -91,86 +127,61 @@ public final class HudVanilla {
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void beginFrame(RenderGuiEvent.Pre event) {
+        barCount = 0;
         occupied.clear();
+        health = null;
         // The layout screen draws its own HUD. Skip the gameplay GUI without hiding the world.
         if (Minecraft.getInstance().screen instanceof HudLayoutScreen) event.setCanceled(true);
     }
 
-    @SubscribeEvent(priority = EventPriority.LOWEST)
-    public static void adjust(RenderGuiOverlayEvent.Pre event) {
+    private static void adjust(Widget widget, LayeredDraw.Layer original, GuiGraphics graphics, DeltaTracker partial) {
         Minecraft mc = Minecraft.getInstance();
-        var overlayId = event.getOverlay().id();
-        var widget = HudSettings.VANILLA.get(overlayId);
-        if (mc.screen instanceof HudLayoutScreen) {
-            if (widget != null || VanillaGuiOverlay.CHAT_PANEL.id().equals(overlayId)) event.setCanceled(true);
+        Runnable draw = () -> original.render(graphics, partial);
+        if (mc.player == null || !ClientHud.active()) {
+            draw.run();
             return;
         }
-        if (widget == null || !ClientHud.active()) return;
-        if (!(mc.gui instanceof ForgeGui gui) || mc.player == null) return;
-        var graphics = event.getGuiGraphics();
-        int width = event.getWindow().getGuiScaledWidth(), height = event.getWindow().getGuiScaledHeight();
-        boolean drawCustom = !(HIDE_DEBUG.get() && mc.options.renderDebug);
-        if (widget == POTION_ICONS && drawCustom && vanillaEffectIconsReplaced()) { event.setCanceled(true); return; }
-        // Don't flash the vanilla name across the durability bar when switching tools.
-        if (widget == ITEM_NAME && drawCustom && !mc.player.isSpectator() && coverItemName(mc.player.getMainHandItem())) {
-            event.setCanceled(true);
-            return;
-        }
-        if (widget == VIGNETTE && widget.on() && !BORDER_WARNING.get()) {
-            event.setCanceled(true);
-            if (Minecraft.useFancyGraphics() && mc.level != null && mc.getCameraEntity() != null) {
-                drawVignette(graphics,mc,width,height);
-                post(event,graphics);
-            }
-            return;
-        }
+        int width = graphics.guiWidth(), height = graphics.guiHeight();
+        boolean drawCustom = !(HIDE_DEBUG.get() && ClientHud.debugVisible(mc));
+        if (widget == POTION_ICONS && drawCustom && vanillaEffectIconsReplaced()) return;
+        if (widget == ITEM_NAME && drawCustom && !mc.player.isSpectator() && coverItemName(mc.player.getMainHandItem())) return;
+
         float zoom = widget.zoom();
-        boolean playerHotbar = widget == HOTBAR && !mc.player.isSpectator();
-        boolean separate = playerHotbar && (!widget.on() || !OFFHAND.on() || OFFHAND.anchor() != Anchor.AUTO
-               || attachment(OFFHAND) != Attachment.NONE || OFFHAND.dx() != 0 || OFFHAND.dy() != 0 || OFFHAND.zoom() != 1F || zoom != 1F);
+        boolean separate = widget == HOTBAR && !mc.player.isSpectator() && mc.getCameraEntity() instanceof Player
+                && (!widget.on() || !OFFHAND.on() || OFFHAND.anchor() != Anchor.AUTO || attachment(OFFHAND) != Attachment.NONE
+                    || OFFHAND.dx() != 0 || OFFHAND.dy() != 0 || OFFHAND.zoom() != 1F || zoom != 1F);
+        if (!widget.on() && !separate) return;
         boolean adjusted = widget.anchor() != Anchor.AUTO || widget.dx() != 0 || widget.dy() != 0 || zoom != 1F
-                || side(widget) != Side.AUTO || attachment(widget) != Attachment.NONE;
-        boolean reserve = widget.on() && reservesSpace(widget) && visible(widget,mc,gui);
-        Box base = widget.x != null && widget.on() && (adjusted || separate || reserve) ? baseBox(widget,mc,width,height) : null;
-        Box placed = base == null ? null : previewPosition(widget,base,mc,width,height,java.util.EnumSet.noneOf(Widget.class));
-        // Capture before Forge advances the left/right stacks for the next bar.
-        if (reserve && placed != null) occupied.put(widget,placed);
-        Box off = null;
-        if (playerHotbar && !mc.options.hideGui && OFFHAND.on() && mc.getCameraEntity() instanceof Player player
-                && !player.getOffhandItem().isEmpty()) {
-            off = previewBox(OFFHAND,mc,width,height);
-            occupied.put(OFFHAND,off);
+                || side(widget) != Side.AUTO || attachment(widget) != Attachment.NONE
+                || widget == EXPERIENCE && !HIDE_MOUNT_XP.get() && mc.player.jumpableVehicle() != null;
+        boolean reserve = widget.on() && reservesSpace(widget) && visible(widget, mc);
+        boolean bar = reserve && (widget == HEALTH || widget == ARMOR || widget == FOOD || widget == AIR || widget == MOUNT);
+        Box base = widget.on() && (adjusted || separate || reserve) ? baseBox(widget, mc, width, height) : null;
+        Box placed = base == null ? null : previewPosition(widget, base, mc, width, height, EnumSet.noneOf(Widget.class));
+        if (reserve) occupied.put(widget, placed);
+        if (widget == HOTBAR && OFFHAND.on() && mc.getCameraEntity() instanceof Player player
+                && !mc.player.isSpectator() && !player.getOffhandItem().isEmpty()) {
+            occupied.put(OFFHAND, previewBox(OFFHAND, mc, width, height));
+        }
+        if (bar && barCount < survivalBars.length) {
+            survivalBars[barCount++] = placed;
+            if (widget == HEALTH) health = placed;
         }
         if (separate) {
-            event.setCanceled(true);
             if (!mc.options.hideGui && mc.getCameraEntity() instanceof Player player) {
-                gui.setupOverlayRenderState(true, false);
-                drawHotbar(graphics, mc, player, width, height, placed, off, event.getPartialTick());
-                if (widget.on()) post(event,graphics);
+                Box off = occupied.get(OFFHAND);
+                drawHotbar(graphics, mc, player, width, height, placed, off, partial.getGameTimeDeltaPartialTick(false));
             }
             return;
         }
-        if (!widget.on()) {
-            event.setCanceled(true);
-        } else if ((widget == CROSSHAIR && CROSSHAIR_ATTACK.get() != Attack.VANILLA
-                || widget == FOOD && !HIDE_MOUNT_FOOD.get() && mc.player.getVehicle() != null && mc.player.getVehicle().showVehicleHealth()
-                || widget == EXPERIENCE && !HIDE_MOUNT_XP.get() && mc.player.jumpableVehicle() != null) && visible(widget,mc,gui)) {
-            event.setCanceled(true);
-            gui.setupOverlayRenderState(true,false);
-            Box original = base == null ? baseBox(widget,mc,width,height) : base;
-            Box shifted = placed == null ? previewPosition(widget,original,mc,width,height,java.util.EnumSet.noneOf(Widget.class)) : placed;
-            HudPosition.draw(graphics,original,shifted,zoom,() -> {
-                if (widget == CROSSHAIR) drawCrosshair(graphics,mc,width,height);
-                if (widget == FOOD) gui.renderFood(width,height,graphics);
-                if (widget == EXPERIENCE) gui.renderExperienceBar(graphics,width / 2 - 91);
-            });
-            post(event,graphics);
-        } else if (base != null && (zoom != 1F || base.x() != placed.x() || base.y() != placed.y())) {
-            event.setCanceled(true);
-            HudPosition.draw(graphics, base, placed, zoom,
-                    () -> event.getOverlay().overlay().render(gui, graphics, event.getPartialTick(), width, height));
-            // Forge cancels the original render; relay its post event for other mods.
-            post(event,graphics);
+        if (widget == CROSSHAIR && CROSSHAIR_ATTACK.get() != Attack.VANILLA && !mc.player.isSpectator()
+                && !ClientHud.debugVisible(mc) && visible(widget, mc)) {
+            draw = () -> drawCrosshair(graphics, mc, width, height);
+        }
+        if (base != null && (zoom != 1F || base.x() != placed.x() || base.y() != placed.y())) {
+            HudPosition.draw(graphics, base, placed, zoom, draw);
+        } else {
+            draw.run();
         }
     }
 
@@ -178,10 +189,6 @@ public final class HudVanilla {
         return CLASSIC.get() && HELD.on() && ITEM_NAME.anchor() == Anchor.AUTO && ITEM_NAME.dx() == 0 && ITEM_NAME.dy() == 0
                 && attachment(ITEM_NAME) == Attachment.NONE && HELD.anchor() == Anchor.AUTO && attachment(HELD) == Attachment.NONE
                 && HELD.dx() == 0 && HELD.dy() == 0 && HAND_GEAR.name().get() && (HAND_NONTOOLS.get() || mainHand.isDamageableItem());
-    }
-
-    private static void post(RenderGuiOverlayEvent.Pre event,GuiGraphics graphics) {
-        net.minecraftforge.common.MinecraftForge.EVENT_BUS.post(new RenderGuiOverlayEvent.Post(event.getWindow(),graphics,event.getPartialTick(),event.getOverlay()));
     }
 
     static Box previewBox(Widget widget, Minecraft mc, int w, int h) {
@@ -261,9 +268,8 @@ public final class HudVanilla {
 
     private static Box baseBox(Widget widget, Minecraft mc, int w, int h) {
         Player p = mc.getCameraEntity() instanceof Player camera ? camera : mc.player;
-        ForgeGui gui = mc.gui instanceof ForgeGui forge ? forge : null;
-        int leftHeight = gui == null ? 49 : Math.max(39, gui.leftHeight);
-        int rightHeight = gui == null ? 49 : Math.max(39, gui.rightHeight);
+        int leftHeight = Math.max(39, mc.gui.leftHeight);
+        int rightHeight = Math.max(39, mc.gui.rightHeight);
         int cx = w / 2;
         var mount = p != null && p.getVehicle() instanceof LivingEntity riding && riding.showVehicleHealth() ? riding : null;
         return switch (widget) {
@@ -288,7 +294,7 @@ public final class HudVanilla {
             case ITEM_NAME -> {
                 int length = p == null || p.getMainHandItem().isEmpty() ? mc.font.width(widget.label())
                         : mc.font.width(p.getMainHandItem().getHoverName());
-                int y = h - Math.max(59, Math.max(leftHeight, rightHeight));
+                int y = h - 59;
                 if (mc.gameMode != null && !mc.gameMode.canHurtPlayer()) y += 14;
                 yield new Box((w - length) / 2 - 2, y - 2, length + 4, 13);
             }
@@ -297,7 +303,7 @@ public final class HudVanilla {
                 int good = 0, bad = 0;
                 if (p != null) for (var effect : p.getActiveEffects()) {
                     if (!effect.showIcon()) continue;
-                    if (effect.getEffect().isBeneficial()) good++; else bad++;
+                    if (effect.getEffect().value().isBeneficial()) good++; else bad++;
                 }
                 int slots = Math.max(1, Math.max(good, bad));
                 int y = mc.isDemo() ? 16 : 1;
@@ -312,38 +318,48 @@ public final class HudVanilla {
         if (mc.level == null || mc.player == null) return null;
         var board = mc.level.getScoreboard();
         var team = board.getPlayersTeam(mc.player.getScoreboardName());
-        var colored = team == null || team.getColor().getId() < 0 ? null : board.getDisplayObjective(3 + team.getColor().getId());
-        return colored == null ? board.getDisplayObjective(1) : colored;
+        var slot = team == null ? null : DisplaySlot.teamColorToSlot(team.getColor());
+        var colored = slot == null ? null : board.getDisplayObjective(slot);
+        return colored == null ? board.getDisplayObjective(DisplaySlot.SIDEBAR) : colored;
     }
 
     private static Box scoreboardBox(Minecraft mc, int w, int h) {
         var objective = sidebar(mc);
         if (objective == null) return new Box(w - 81, h / 2 - 25, 80, 50);
         var board = objective.getScoreboard();
-        var scores = board.getPlayerScores(objective).stream().filter(s -> !s.getOwner().startsWith("#")).toList();
+        var scores = sidebarScores(objective);
+        var numberFormat = objective.numberFormatOrDefault(StyledFormat.SIDEBAR_DEFAULT);
         int length = mc.font.width(objective.getDisplayName());
-        for (var score : scores.subList(Math.max(0, scores.size() - 15), scores.size())) {
-            var player = PlayerTeam.formatNameForTeam(board.getPlayersTeam(score.getOwner()), Component.literal(score.getOwner()));
-            length = Math.max(length, mc.font.width(player) + mc.font.width(": " + score.getScore()));
+        for (var score : scores) {
+            var player = PlayerTeam.formatNameForTeam(board.getPlayersTeam(score.owner()), score.ownerName());
+            int valueWidth = mc.font.width(score.formatValue(numberFormat));
+            length = Math.max(length, mc.font.width(player) + (valueWidth > 0 ? mc.font.width(": ") + valueWidth : 0));
         }
-        int rows = Math.min(15, scores.size());
+        int rows = scores.size();
         int bottom = h / 2 + rows * 3;
         return new Box(w - length - 5, bottom - (rows + 1) * 9 - 1, length + 4, (rows + 1) * 9 + 1);
     }
 
-    private static boolean visible(Widget widget, Minecraft mc, ForgeGui gui) {
-        Player p = mc.player;
+    static java.util.List<PlayerScoreEntry> sidebarScores(net.minecraft.world.scores.Objective objective) {
+        return objective.getScoreboard().listPlayerScores(objective).stream().filter(s -> !s.isHidden())
+                .sorted(java.util.Comparator.comparingInt(PlayerScoreEntry::value).reversed()
+                        .thenComparing(PlayerScoreEntry::owner, String.CASE_INSENSITIVE_ORDER)).limit(15).toList();
+    }
+
+    private static boolean visible(Widget widget, Minecraft mc) {
+        Player p = mc.getCameraEntity() instanceof Player camera ? camera : mc.player;
         if (widget == SCOREBOARD) return sidebar(mc) != null;
         if (widget == POTION_ICONS) return p.getActiveEffects().stream().anyMatch(effect -> effect.showIcon());
         if (mc.options.hideGui) return false;
+        boolean survival = mc.gameMode != null && mc.gameMode.canHurtPlayer() && mc.getCameraEntity() instanceof Player;
         return switch (widget) {
             case HOTBAR -> !p.isSpectator() && mc.getCameraEntity() instanceof Player;
             case CROSSHAIR -> mc.options.getCameraType().isFirstPerson();
-            case HEALTH, FOOD -> gui.shouldDrawSurvivalElements()
+            case HEALTH, FOOD -> survival
                     && (widget != FOOD || !HIDE_MOUNT_FOOD.get() || p.getVehicle() == null || !p.getVehicle().showVehicleHealth());
-            case ARMOR -> gui.shouldDrawSurvivalElements() && p.getArmorValue() > 0;
-            case AIR -> gui.shouldDrawSurvivalElements() && (p.isUnderWater() || p.getAirSupply() < p.getMaxAirSupply());
-            case MOUNT -> gui.shouldDrawSurvivalElements() && p.getVehicle() != null && p.getVehicle().showVehicleHealth();
+            case ARMOR -> survival && p.getArmorValue() > 0;
+            case AIR -> survival && (p.isUnderWater() || p.getAirSupply() < p.getMaxAirSupply());
+            case MOUNT -> survival && p.getVehicle() != null && p.getVehicle().showVehicleHealth();
             case JUMP -> mc.player.jumpableVehicle() != null;
             case EXPERIENCE -> (!HIDE_MOUNT_XP.get() || mc.player.jumpableVehicle() == null) && mc.gameMode != null && mc.gameMode.hasExperience();
             default -> false;
@@ -400,47 +416,28 @@ public final class HudVanilla {
     }
 
     private static void drawCrosshair(GuiGraphics g,Minecraft mc,int width,int height) {
-        // Let Minecraft keep its own spectator crosshair and F3 axis rendering.
-        if (mc.player.isSpectator() || mc.options.renderDebug) {
-            VanillaGuiOverlay.CROSSHAIR.type().overlay().render((ForgeGui)mc.gui,g,mc.getFrameTime(),width,height);
-            return;
-        }
         int x = width / 2, y = height / 2;
+        RenderSystem.enableBlend();
         RenderSystem.blendFuncSeparate(com.mojang.blaze3d.platform.GlStateManager.SourceFactor.ONE_MINUS_DST_COLOR,
                 com.mojang.blaze3d.platform.GlStateManager.DestFactor.ONE_MINUS_SRC_COLOR,
                 com.mojang.blaze3d.platform.GlStateManager.SourceFactor.ONE,
                 com.mojang.blaze3d.platform.GlStateManager.DestFactor.ZERO);
         try {
-            g.blit(ICONS,x - 7,y - 7,0,0,15,15);
+            drawSprite(g, "crosshair", x - 7, y - 7, 15, 15);
             Attack mode = CROSSHAIR_ATTACK.get();
             if (mode == Attack.OFF) return;
             float strength = mc.player.getAttackStrengthScale(0F);
             if (strength < 1F) {
                 int progress = (int)(strength * 17);
-                g.blit(ICONS,x - 8,y + 9,36,94,16,4);
-                if (progress > 0) g.blit(ICONS,x - 8,y + 9,52,94,progress,4);
+                drawSprite(g, "crosshair_attack_indicator_background", x - 8, y + 9, 16, 4);
+                if (progress > 0) drawProgress(g, "crosshair_attack_indicator_progress", 16, 4, 0, 0, x - 8, y + 9, progress, 4);
             } else if (mode == Attack.COOLDOWN_AND_READY && mc.crosshairPickEntity instanceof LivingEntity target && target.isAlive()
-                    && mc.player.getCurrentItemAttackStrengthDelay() > 5F) g.blit(ICONS,x - 8,y + 9,68,94,16,16);
-        } finally { RenderSystem.defaultBlendFunc(); }
-    }
-
-    private static void drawVignette(GuiGraphics g,Minecraft mc,int w,int h) {
-        var texture = new ResourceLocation("minecraft","textures/misc/vignette.png");
-        var p = mc.getCameraEntity();
-        float shade = Mth.clamp(1F - mc.level.getMaxLocalRawBrightness(p.blockPosition()) / 15F,0F,1F);
-        RenderSystem.disableDepthTest();
-        RenderSystem.depthMask(false);
-        RenderSystem.enableBlend();
-        RenderSystem.blendFuncSeparate(com.mojang.blaze3d.platform.GlStateManager.SourceFactor.ZERO,
-                com.mojang.blaze3d.platform.GlStateManager.DestFactor.ONE_MINUS_SRC_COLOR,
-                com.mojang.blaze3d.platform.GlStateManager.SourceFactor.ONE,
-                com.mojang.blaze3d.platform.GlStateManager.DestFactor.ZERO);
-        try {
-            g.setColor(shade,shade,shade,1F);
-            g.blit(texture,0,0,-90,0,0,w,h,w,h);
+                    && mc.player.getCurrentItemAttackStrengthDelay() > 5F) {
+                drawSprite(g, "crosshair_attack_indicator_full", x - 8, y + 9, 16, 16);
+            }
         } finally {
-            g.setColor(1,1,1,1);
-            RenderSystem.defaultBlendFunc(); RenderSystem.depthMask(true); RenderSystem.enableDepthTest();
+            RenderSystem.defaultBlendFunc();
+            RenderSystem.disableBlend();
         }
     }
 
@@ -458,7 +455,7 @@ public final class HudVanilla {
                 g.pose().pushPose();
                 try {
                     g.pose().translate(0, 0, -90);
-                    g.blit(TEXTURE, base.x(), base.y(), left ? 24 : 53, 22, 29, 24);
+                    drawSprite(g, left ? "hotbar_offhand_left" : "hotbar_offhand_right", base.x(), base.y(), 29, 24);
                 } finally {
                     g.pose().popPose();
                 }
@@ -473,8 +470,8 @@ public final class HudVanilla {
         g.pose().pushPose();
         try {
             g.pose().translate(0, 0, -90);
-            g.blit(TEXTURE, hx, hy, 0, 0, 182, 22);
-            g.blit(TEXTURE, hx - 1 + 20 * player.getInventory().selected, hy - 1, 0, 22, 24, 22);
+            drawSprite(g, "hotbar", hx, hy, 182, 22);
+            drawSprite(g, "hotbar_selection", hx - 1 + 20 * player.getInventory().selected, hy - 1, 24, 23);
         } finally {
             g.pose().popPose();
         }
@@ -485,8 +482,9 @@ public final class HudVanilla {
             if (strength < 1F) {
                 int ax = left ? hx + 188 : hx - 22, ay = hy + 2;
                 int progress = (int)(strength * 19);
-                g.blit(ICONS, ax, ay, 0, 94, 18, 18);
-                if (progress > 0) g.blit(ICONS, ax, ay + 18 - progress, 18, 112 - progress, 18, progress);
+                drawSprite(g, "hotbar_attack_indicator_background", ax, ay, 18, 18);
+                if (progress > 0) drawProgress(g, "hotbar_attack_indicator_progress", 18, 18,
+                        0, 18 - progress, ax, ay + 18 - progress, 18, progress);
             }
         }
     }

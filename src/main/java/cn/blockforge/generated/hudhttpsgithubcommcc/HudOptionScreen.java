@@ -15,7 +15,7 @@ import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
-import net.minecraftforge.common.ForgeConfigSpec.IntValue;
+import net.neoforged.neoforge.common.ModConfigSpec.IntValue;
 import cn.blockforge.generated.hudhttpsgithubcommcc.HudOptions.Align;
 import cn.blockforge.generated.hudhttpsgithubcommcc.HudOptions.Attachment;
 import cn.blockforge.generated.hudhttpsgithubcommcc.HudOptions.Option;
@@ -48,7 +48,7 @@ final class HudOptionScreen extends Screen {
         int y = top;
         Component help = widget == null ? null : HudScreen.widgetHint(widget);
         if (help != null) y = description(y,help);
-        // On the XP page, show the riding toggle before the layout controls.
+        // On the experience page, show the riding toggle before the positioning controls.
         if (widget != null && widget != Widget.EXPERIENCE && widget.x != null) y = position(y);
         if (widget != null && HudOptions.palette(widget) != null) y = color(y,HudOptions.palette(widget));
         List<Option> options = HudOptions.options(widget);
@@ -57,7 +57,7 @@ final class HudOptionScreen extends Screen {
             if (!show(option)) continue;
             if (first) { y = heading(y,tr("details")); first = false; }
             int span = Math.min(290,width - 30), x = cx - span / 2;
-            var name = new StringWidget(x,y,Math.max(1,span - 122),20,option.label(),font).alignLeft();
+            var name = new StringWidget(x,y,span - 122,20,option.label(),font).alignLeft();
             name.active = false;
             addScrolling(name);
             int start = cx + span / 2 - 118;
@@ -66,10 +66,11 @@ final class HudOptionScreen extends Screen {
             Button next = button(start + 99,y,19,Component.literal("›"),b -> { option.change(1); value.setMessage(option.display()); });
             Component hint = option.hint();
             if (hint != null) {
-                name.setTooltip(Tooltip.create(hint));
-                value.setTooltip(Tooltip.create(hint));
-                previous.setTooltip(Tooltip.create(hint));
-                next.setTooltip(Tooltip.create(hint));
+                Tooltip tooltip = Tooltip.create(hint);
+                name.setTooltip(tooltip);
+                value.setTooltip(tooltip);
+                previous.setTooltip(tooltip);
+                next.setTooltip(tooltip);
             }
             y += 23;
         }
@@ -236,7 +237,7 @@ final class HudOptionScreen extends Screen {
         button(cx + 80,y,20,Component.literal("›"),b -> step.accept(1));
     }
     private int description(int y,Component text) {
-        int span = Math.max(1,Math.min(290,width - 30));
+        int span = Math.min(290,width - 30);
         for (var line : font.split(text,span)) {
             int row = y - scroll;
             labels.add(g -> g.drawString(font,line,cx - span / 2,row,0xDDDDDD));
@@ -274,7 +275,7 @@ final class HudOptionScreen extends Screen {
         int next = Mth.clamp(value,0,limit);
         if (scroll != next) { scroll = next; rebuildWidgets(); }
     }
-    @Override public boolean mouseScrolled(double x,double y,double delta) {
+    @Override public boolean mouseScrolled(double x,double y,double horizontal,double delta) {
         if (delta == 0 || limit == 0) return false;
         scrollTo(scroll + (delta > 0 ? -23 : 23)); return true;
     }
@@ -294,7 +295,7 @@ final class HudOptionScreen extends Screen {
         draggingRail = false; return super.mouseReleased(x,y,button);
     }
     @Override public void render(GuiGraphics g,int mx,int my,float delta) {
-        renderBackground(g);
+        super.render(g,mx,my,delta);
         g.drawCenteredString(font,title,cx,top - 40,0xFFFFFF);
         g.enableScissor(0,top,width,height);
         for (var label : labels) label.accept(g);
@@ -305,7 +306,6 @@ final class HudOptionScreen extends Screen {
             g.fill(rail,y,rail + 7,y + thumb,0xFF999999);
             g.fill(rail,y,rail + 6,y + thumb - 1,0xFFCCCCCC);
         }
-        super.render(g,mx,my,delta);
     }
     @Override public void onClose() { minecraft.setScreen(parent); }
     @Override public void removed() { HudSettings.spec().save(); }

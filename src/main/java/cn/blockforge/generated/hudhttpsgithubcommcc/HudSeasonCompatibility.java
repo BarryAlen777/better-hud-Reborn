@@ -10,12 +10,14 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
-import net.minecraftforge.fml.ModList;
-import net.minecraftforge.network.NetworkHooks;
+import net.neoforged.fml.ModList;
+import net.minecraft.resources.ResourceLocation;
 
 /** Optional, read-only hooks. Keep the HUD usable without either seasons mod. */
 final class HudSeasonCompatibility {
     private static final String ECLIPTIC_ID = "eclipticseasons", SERENE_ID = "sereneseasons";
+    private static final ResourceLocation ECLIPTIC_SYNC = ResourceLocation.fromNamespaceAndPath(ECLIPTIC_ID, "solar_terms");
+    private static final ResourceLocation SERENE_SYNC = ResourceLocation.fromNamespaceAndPath(SERENE_ID, "sync_season_cycle");
 
     record Calendar(Component season, Component term) {
         static final Calendar NONE = new Calendar(null, null);
@@ -27,27 +29,23 @@ final class HudSeasonCompatibility {
 
     static Calendar calendar(Level level, Holder<Biome> biome, boolean needSeason) {
         Ecliptic ecliptic = Sources.ECLIPTIC;
-        if (ecliptic != null && serverHas(ECLIPTIC_ID)) {
+        if (ecliptic != null && serverHas(ECLIPTIC_SYNC)) {
             Calendar current = ecliptic.calendar(level);
             if (current.term() != null) return current;
         }
         Serene serene = needSeason ? Sources.SERENE : null;
-        return serene != null && serverHas(SERENE_ID) ? new Calendar(serene.season(level, biome), null) : Calendar.NONE;
+        return serene != null && serverHas(SERENE_SYNC) ? new Calendar(serene.season(level, biome), null) : Calendar.NONE;
     }
 
     static Precipitation precipitation(Level level, BlockPos pos) {
         Ecliptic ecliptic = Sources.ECLIPTIC;
-        return ecliptic != null && serverHas(ECLIPTIC_ID) ? ecliptic.precipitation(level, pos) : null;
+        return ecliptic != null && serverHas(ECLIPTIC_SYNC) ? ecliptic.precipitation(level, pos) : null;
     }
 
-    private static boolean serverHas(String modId) {
+    private static boolean serverHas(ResourceLocation channel) {
         var listener = Minecraft.getInstance().getConnection();
-        if (listener == null) return false;
-        var connection = listener.getConnection();
-        if (connection.isMemoryConnection()) return true;
-        var data = NetworkHooks.getConnectionData(connection);
-        // Serene's client clock also ticks without server data. Don't show that local estimate.
-        return data != null && data.getModData().containsKey(modId);
+        // A client-side calendar estimate alone isn't proof that the world has seasons.
+        return listener != null && (listener.getConnection().isMemoryConnection() || listener.hasChannel(channel));
     }
 
     private record Ecliptic(Method instance, Method enabled, Method solarTerm, Method seasonOfTerm,

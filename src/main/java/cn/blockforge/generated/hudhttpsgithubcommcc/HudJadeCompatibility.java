@@ -1,6 +1,6 @@
 package cn.blockforge.generated.hudhttpsgithubcommcc;
 
-import net.minecraftforge.fml.ModList;
+import net.neoforged.fml.ModList;
 import cn.blockforge.generated.hudhttpsgithubcommcc.HudSettings.Widget;
 
 final class HudJadeCompatibility {

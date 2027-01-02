@@ -1,7 +1,6 @@
 package cn.blockforge.generated.hudhttpsgithubcommcc;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.function.Consumer;
@@ -54,25 +53,28 @@ final class HudCanvas {
 
     private record FreeRow(int width, int height, Consumer<Box> draw) {}
 
+    HudCanvas(GuiGraphics graphics, int width, int height) {
+        this(graphics, width, height, null);
+    }
+
     HudCanvas(GuiGraphics graphics, int width, int height, HudLayoutScreen editor) {
         g = graphics;
         this.width = width;
         this.height = height;
+        this.packing = new HudPacking(width, height, editor == null ? null : editor.dragOverlaps());
         this.editor = editor;
-        this.packing = new HudPacking(width,height);
         preview = editor == null ? null : editor.preview();
         gearY = height - (width < 430 ? 47 : 3);
         pickupY = height - (width < 470 ? 68 : 46);
         targetY = COMPASS.on() ? HudPosition.extent(17, COMPASS.zoom()) + 6 : 4;
         boolean vanillaEffects = preview != null ? preview.visible(POTION_ICONS)
-                : HudVanilla.occupiedBox(POTION_ICONS) != null;
+                : POTION_ICONS.on() && !HudOptions.vanillaEffectIconsReplaced()
+                && mc.player != null && mc.player.getActiveEffects().stream().anyMatch(MobEffectInstance::showIcon);
         effectY = vanillaEffects && !HudVanilla.manuallyPositioned(POTION_ICONS) ? 54 : 3;
     }
 
     Box vanillaBox(Widget widget) {
-        if (preview != null) return preview.position(widget,width,height);
-        Box occupied = HudVanilla.occupiedBox(widget);
-        return occupied != null ? occupied : HudVanilla.previewBox(widget,mc,width,height);
+        return preview == null ? HudVanilla.previewBox(widget,mc,width,height) : preview.position(widget,width,height);
     }
 
     private int bottomClearance(int x, int w) {
@@ -80,8 +82,6 @@ final class HudCanvas {
     }
 
     static String text(String key, Object... args) { return Component.translatable("betterhud." + key, args).getString(); }
-
-    void reserveOverlay(Box box) { packing.reserve(box,true); }
 
     Box preview(Widget widget, int w, int h, Iterable<Box> visible) {
         visible.forEach(box -> packing.reserve(box, false));
@@ -105,20 +105,20 @@ final class HudCanvas {
             x = width / 2 - w - 5;
             y = height / 2 - h - 5;
         } else if (classicAuto && widget == HEAL && HEALTH.on()) {
-            Box health = vanillaBox(HEALTH);
+            Box health = preview == null ? HudVanilla.healthBox(mc,width,height) : vanillaBox(HEALTH);
             x = health.x() < width / 2 ? health.x() - w - 5 : health.x() + health.width() + 5;
             y = health.y() + (health.height() - h) / 2;
         } else if (edge.grid()) {
             int margin = classicAuto ? 5 : 3;
             int gap = classicAuto ? 5 : 1;
-            int used = cursors.getOrDefault(edge,0);
+            int used = cursors.getOrDefault(edge, 0);
             boolean up = edge.row() == 2;
             x = switch (edge.column()) { case 0 -> margin; case 1 -> (width - w) / 2; default -> width - margin - w; };
             if (up && x < width / 2 + 94 && x + w > width / 2 - 122) {
-                used = Math.max(used,bottomClearance(x,w));
+                used = Math.max(used, bottomClearance(x,w));
                 Box hand = defaultHand();
                 if (hand != null && hand.y() >= height / 2 && hand.x() < x + w && hand.x() + hand.width() > x)
-                    used = Math.max(used,height - hand.y());
+                    used = Math.max(used, height - hand.y());
             }
             y = switch (edge.row()) {
                 case 0 -> margin + used;
@@ -126,14 +126,14 @@ final class HudCanvas {
                 default -> height - h - margin - used;
             };
             if (classicAuto && edge == Anchor.TOP_RIGHT && effectY > 3) y += effectY;
-            Box start = bounded(widget,x,y,w,h);
-            Box placed = packing.fit(start,up,gap);
-            // Advance the stack past a skipped obstacle, including narrow rows that could fit beside it.
+            Box start = bounded(widget, x, y, w, h);
+            Box placed = packing.fit(widget, start, up, gap);
+            // Advance the stack past a skipped obstacle, including narrow rows that would fit beside it.
             int skipped = up ? start.y() - placed.y() : placed.y() - start.y();
-            if (placed.x() == start.x()) cursors.put(edge,used + h + gap + Math.max(0,skipped));
+            if (placed.x() == start.x()) cursors.put(edge, used + h + gap + Math.max(0, skipped));
             return placed;
         } else if (widget.dx() != 0 || widget.dy() != 0) {
-            int[] point = base(widget,w,h);
+            int[] point = base(widget, w, h);
             x = point[0]; y = point[1];
         } else {
             switch (widget.group) {
@@ -151,12 +151,12 @@ final class HudCanvas {
             }
         }
         boolean up = switch (widget.group) { case GEAR, PICKUP, XP -> true; default -> widget == HEAL; };
-        return packing.fit(bounded(widget,x,y,w,h),up,classicAuto ? 5 : 1);
+        return packing.fit(widget, bounded(widget, x, y, w, h), up, classicAuto ? 5 : 1);
     }
 
     private Box bounded(Widget widget, int x, int y, int w, int h) {
-        return new Box(Mth.clamp(x + widget.dx(),0,Math.max(0,width - w)),
-                Mth.clamp(y + widget.dy(),0,Math.max(0,height - h)),w,h);
+        return new Box(Mth.clamp(x + widget.dx(), 0, Math.max(0, width - w)),
+                Mth.clamp(y + widget.dy(), 0, Math.max(0, height - h)), w, h);
     }
 
     void row(Widget widget, int w, int h, Consumer<Box> draw) {
@@ -166,34 +166,19 @@ final class HudCanvas {
     }
 
     void finish() {
-        Widget placeholder = null;
-        if (editor != null) {
-            Widget selected = editor.selectedWidget();
-            if (selected.group != HudSettings.Group.VANILLA && !pending.containsKey(selected)
-                    && (fixed(selected.anchor()) || layoutParent(selected) != null)) {
-                // A dragged preview with no live data still occupies space in the editor.
-                Box size = editor.readoutPlaceholderSize();
-                row(selected,size.width(),size.height(),box -> {});
-                placeholder = selected;
-            }
-        }
         if (pending.isEmpty() && fullscreen == null) return;
         if (editor == null) HudVanilla.reserve(packing);
         else editor.reserveVanilla(packing);
-        // Keep physical placement priority separate from the order in which widgets are drawn.
-        List<Widget> anchored = new ArrayList<>();
-        for (Widget widget : order) {
-            if (pending.containsKey(widget) && (fixed(widget.anchor()) || layoutParent(widget) != null)) anchored.add(widget);
+        // Reserve manual positions before processing any stack, regardless of draw priority.
+        // A relative child of an automatic widget must still wait for its parent.
+        for (Widget widget : pending.keySet()) {
+            Anchor a = widget.anchor();
+            if (a == Anchor.FREE || a == Anchor.ABSOLUTE) measure(widget);
         }
-        anchored.sort(Comparator.comparingInt((Widget w) -> w.placementOrder == null ? 0 : w.placementOrder.get()).reversed());
-        reserveFixed(anchored);
-        // Resolve parents that supply a fixed child's position before unrelated automatic stacks.
-        for (Widget widget : anchored) {
-            Widget parent = layoutParent(widget);
-            if (parent != null && pending.containsKey(parent) && !painting.containsKey(parent)) {
-                measure(parent);
-                reserveFixed(anchored);
-            }
+        for (Widget widget : pending.keySet()) {
+            if (widget.anchor() != Anchor.RELATIVE) continue;
+            Widget parent = HudOptions.attachment(widget).widget();
+            if (parent == null || parent.group == HudSettings.Group.VANILLA || painting.containsKey(parent)) measure(widget);
         }
         if (HudOptions.CLASSIC.get()) {
             // Stable reservations for the two bars; the remaining stacks use legacy priorities.
@@ -209,39 +194,12 @@ final class HudCanvas {
             Paint paint = painting.get(widget);
             if (paint == null) continue;
             Box bounds = paint.placed();
-            if (widget == placeholder) {
-                editor.recordReadoutPlaceholder(bounds);
-                continue;
+            if (editor != null) editor.record(widget, bounds);
+            HudPosition.draw(g, paint.base(), bounds, widget.zoom(), paint.draw());
+            if (outline) {
+                g.renderOutline(bounds.x(),bounds.y(),bounds.width(),bounds.height(),0xFF51E2F5);
             }
-            if (editor != null) editor.record(widget,bounds);
-            HudPosition.draw(g,paint.base(),bounds,widget.zoom(),paint.draw());
-            if (outline) g.renderOutline(bounds.x(),bounds.y(),bounds.width(),bounds.height(),0xFF51E2F5);
         }
-    }
-
-    private void reserveFixed(List<Widget> anchored) {
-        boolean added;
-        do {
-            int before = painting.size();
-            for (Widget widget : anchored) {
-                Widget parent = layoutParent(widget);
-                boolean attached = parent != null && (parent.group == HudSettings.Group.VANILLA || pending.containsKey(parent));
-                if (attached && parent.group != HudSettings.Group.VANILLA && !painting.containsKey(parent)) continue;
-                if (fixed(widget.anchor()) || attached) measure(widget);
-            }
-            added = painting.size() != before;
-        } while (added);
-    }
-
-    private static boolean fixed(Anchor mode) {
-        return mode == Anchor.FREE || mode == Anchor.ABSOLUTE || mode == Anchor.RELATIVE;
-    }
-
-    private static Widget layoutParent(Widget widget) {
-        Anchor mode = widget.anchor();
-        if (mode == Anchor.FREE || mode == Anchor.ABSOLUTE) return null;
-        Widget parent = HudOptions.attachment(widget).widget();
-        return parent != null && parent != widget && parent.on() ? parent : null;
     }
 
     private void measure(Widget widget) {
@@ -250,7 +208,7 @@ final class HudCanvas {
         if (list == null) { resolving.remove(widget); return; }
         float zoom = widget.zoom();
         Anchor mode = widget.anchor();
-        Box parent = attachment(widget);
+        Box parent = mode == Anchor.ABSOLUTE || mode == Anchor.FREE ? null : attachment(widget);
         if (widget == PICKUP && HudOptions.CLASSIC.get() && mode == Anchor.AUTO && parent == null) {
             // The original limit of eleven rows is too tall for some GUI scales. Keep the newest first.
             int left = width - 5;
@@ -264,25 +222,21 @@ final class HudCanvas {
             int room = Math.max(1,(int)((height - reserved) / zoom) / (list.get(0).height() + 1));
             if (list.size() > room) list.subList(room,list.size()).clear();
         }
-        // Move multiple lines together so an obstacle cannot split a suit of armor or XYZ.
+        // Move multiple lines as a unit, so an obstacle cannot split a suit of armor or XYZ.
         int gap = rowGap(widget);
         int w = 0, h = -gap;
         for (FreeRow row : list) { w = Math.max(w,row.width()); h += row.height() + gap; }
         int sw = HudPosition.extent(w,zoom), sh = HudPosition.extent(h,zoom);
         Box placed = parent == null ? place(widget,sw,sh) : attached(widget,parent,sw,sh,width,height);
-        boolean anchored = parent != null || fixed(mode);
-        if (anchored) {
-            boolean up = placed.y() + placed.height() / 2 >= height / 2;
-            placed = packing.fitManual(placed,up,HudOptions.CLASSIC.get() ? 5 : 1);
-        }
         Box base = new Box(placed.x(),placed.y(),w,h);
-        packing.reserve(placed,anchored);
-        painting.put(widget,new Paint(base,placed,() -> drawGroup(widget,list,base)));
+        if (editor != null && editor.isMoving(widget)) packing.reserveMoving(placed);
+        else packing.reserve(placed, parent != null || mode == Anchor.FREE || mode == Anchor.ABSOLUTE || mode == Anchor.RELATIVE);
+        painting.put(widget, new Paint(base, placed, () -> drawGroup(widget,list,base)));
         resolving.remove(widget);
     }
 
     private Box defaultHand() {
-        // Only the default hand bar owns bottom clearance; moved bars are individual obstacles.
+        // Only the default hand bar owns bottom clearance; a manually placed one is an obstacle instead.
         return HELD.anchor() == Anchor.AUTO && HELD.dx() == 0 && HELD.dy() == 0
                 && HudOptions.attachment(HELD) == HudOptions.Attachment.NONE ? measured(HELD) : null;
     }
@@ -293,8 +247,10 @@ final class HudCanvas {
     }
 
     private Box attachment(Widget widget) {
-        Widget parent = layoutParent(widget);
-        if (parent == null || resolving.contains(parent)) return null;
+        var attachment = HudOptions.attachment(widget);
+        if (attachment == HudOptions.Attachment.NONE) return null;
+        var parent = Widget.valueOf(attachment.name());
+        if (parent == widget || resolving.contains(parent) || !parent.on()) return null;
         if (parent.group == HudSettings.Group.VANILLA) return vanillaBox(parent);
         measure(parent);
         return measured(parent);
@@ -418,7 +374,7 @@ final class HudCanvas {
         g.fill(box.x, box.y, box.x + 1, box.y + box.height, 0xB0000000 | color);
     }
 
-    private static final ResourceLocation SPEEDOMETER = new ResourceLocation("betterhud", "textures/gui/speedometer.png");
+    private static final ResourceLocation SPEEDOMETER = ResourceLocation.fromNamespaceAndPath("betterhud", "textures/gui/speedometer.png");
 
     void speedometer(String text, int color) {
         boolean classic = HudOptions.CLASSIC.get();
@@ -475,9 +431,9 @@ final class HudCanvas {
     }
 
     void compactCoordinateRow(String text, int color) {
-        var fitted = measureText(text,maxRowWidth(COORDINATES.zoom()));
-        row(COORDINATES,fitted.width(),font.lineHeight + 1,
-                box -> g.drawString(font,fitted.text(),box.x(),box.y(),color));
+        var fitted = measureText(text, maxRowWidth(COORDINATES.zoom()));
+        row(COORDINATES, fitted.width(), font.lineHeight + 1,
+                box -> g.drawString(font, fitted.text(), box.x(), box.y(), color));
     }
 
     void badge(Widget widget, String text, int color) {

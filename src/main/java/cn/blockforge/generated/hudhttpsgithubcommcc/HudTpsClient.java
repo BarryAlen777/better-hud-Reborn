@@ -2,15 +2,15 @@ package cn.blockforge.generated.hudhttpsgithubcommcc;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.Connection;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
-import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 import static cn.blockforge.generated.hudhttpsgithubcommcc.HudSettings.Widget.MSPT;
 import static cn.blockforge.generated.hudhttpsgithubcommcc.HudSettings.Widget.TPS;
 
-@Mod.EventBusSubscriber(modid = GeneratedMod.MOD_ID, value = Dist.CLIENT)
+@EventBusSubscriber(modid = GeneratedMod.MOD_ID, value = Dist.CLIENT)
 public final class HudTpsClient {
     private static Connection source;
     private static HudTps.Reading remote;
@@ -28,8 +28,7 @@ public final class HudTpsClient {
         remote = null;
     }
 
-    @SubscribeEvent public static void tick(TickEvent.ClientTickEvent event) {
-        if (event.phase != TickEvent.Phase.END) return;
+    @SubscribeEvent public static void tick(ClientTickEvent.Post event) {
         var mc = Minecraft.getInstance();
         var server = mc.getSingleplayerServer();
         // The integrated server does not post normal server ticks while paused.

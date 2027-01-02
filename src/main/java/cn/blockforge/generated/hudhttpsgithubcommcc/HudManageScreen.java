@@ -103,10 +103,9 @@ final class HudManageScreen extends Screen {
         return addRenderableWidget(Button.builder(label,action).bounds(x,y,w,20).build());
     }
     @Override public void render(GuiGraphics g,int x,int y,float partial) {
-        renderBackground(g);
+        super.render(g,x,y,partial);
         g.drawCenteredString(font,title,width / 2,11,0xFFFFFF);
         g.drawCenteredString(font,profiles ? status : tr("order_hint"),width / 2,height - 39,0xDDDDDD);
-        super.render(g,x,y,partial);
     }
     @Override public void onClose() { minecraft.setScreen(parent); }
     @Override public boolean isPauseScreen() { return false; }

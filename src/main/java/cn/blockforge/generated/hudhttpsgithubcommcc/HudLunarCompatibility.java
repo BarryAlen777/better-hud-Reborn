@@ -8,7 +8,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.Level;
-import net.minecraftforge.fml.ModList;
+import net.neoforged.fml.ModList;
 
 /** Read-only access to optional mods; the HUD can still load with none of them installed. */
 final class HudLunarCompatibility {
@@ -56,7 +56,7 @@ final class HudLunarCompatibility {
         if (id.getNamespace().equals(namespace)
                 && (id.getPath().equals("blood_moon") || id.getPath().equals("super_blood_moon"))) return true;
         ResourceKey<Registry<T>> registry = ResourceKey.createRegistryKey(key.registry());
-        return event.is(TagKey.create(registry, new ResourceLocation(namespace, "blood_moon")));
+        return event.is(TagKey.create(registry, ResourceLocation.fromNamespaceAndPath(namespace, "blood_moon")));
     }
 
     @FunctionalInterface

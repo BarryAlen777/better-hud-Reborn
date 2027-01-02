@@ -27,14 +27,15 @@ import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.event.level.LevelEvent;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.RenderNameTagEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.neoforge.client.event.RenderNameTagEvent;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 
-@Mod.EventBusSubscriber(modid = GeneratedMod.MOD_ID, value = Dist.CLIENT)
+@EventBusSubscriber(modid = GeneratedMod.MOD_ID, value = Dist.CLIENT)
 public final class HudTarget {
     private static final EquipmentSlot[] PLAYER_SLOTS = { EquipmentSlot.MAINHAND, EquipmentSlot.HEAD,
             EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET, EquipmentSlot.OFFHAND };
@@ -44,8 +45,10 @@ public final class HudTarget {
     private static long nameRequestedAt;
     private static Component receivedName;
 
-    static void receiveName(HudContainerNetwork.Name name) {
-        if (nameLevel == Minecraft.getInstance().level && name.pos().equals(requestedName))
+    static void receiveName(net.minecraft.network.Connection source, HudContainerNetwork.Name name) {
+        var mc = Minecraft.getInstance();
+        if (mc.getConnection() != null && mc.getConnection().getConnection() == source
+                && nameLevel == mc.level && name.pos().equals(requestedName))
             receivedName = name.value().getString().isEmpty() ? null : name.value();
     }
 
@@ -57,11 +60,11 @@ public final class HudTarget {
             receivedName = null;
         }
         var connection = mc.getConnection();
-        if (connection != null && HudContainerNetwork.CHANNEL.isRemotePresent(connection.getConnection())) {
+        if (connection != null && connection.hasChannel(HudContainerNetwork.Query.TYPE)) {
             long now = net.minecraft.Util.getMillis();
             if (nameRequestedAt == 0 || now - nameRequestedAt >= 2500) {
                 nameRequestedAt = now;
-                HudContainerNetwork.CHANNEL.sendToServer(new HudContainerNetwork.Query(pos));
+                PacketDistributor.sendToServer(new HudContainerNetwork.Query(pos));
             }
         }
         return receivedName;
@@ -102,7 +105,7 @@ public final class HudTarget {
     // Never keep a pick across frames: the view can turn between two client ticks.
     private static SightLine frameSight;
 
-    @SubscribeEvent public static void renderTick(TickEvent.RenderTickEvent event) {
+    @SubscribeEvent public static void renderTick(RenderFrameEvent.Pre event) {
         frameSight = null;
     }
 
@@ -146,7 +149,7 @@ public final class HudTarget {
     private static SightLine sight(Minecraft mc) {
         var camera = mc.getCameraEntity();
         if (camera == null) return null;
-        float partial = mc.getFrameTime();
+        float partial = mc.getTimer().getGameTimeDeltaPartialTick(true);
         int range = RAY_DISTANCE.get();
         if (frameSight == null || frameSight.camera != camera || frameSight.partial != partial || frameSight.range != range)
             frameSight = new SightLine(camera,partial,range);
@@ -163,7 +166,7 @@ public final class HudTarget {
         if (!(event.getEntity() instanceof LivingEntity living) || TARGET_DISPLAY.get() != TargetDisplay.WORLD) return;
         Minecraft mc = Minecraft.getInstance();
         if (!ClientHud.active() || mc.player == null || mc.options.hideGui || mc.screen instanceof HudLayoutScreen
-                || (HIDE_DEBUG.get() && mc.options.renderDebug)) return;
+                || (HIDE_DEBUG.get() && ClientHud.debugVisible(mc))) return;
         boolean preferJade = HudJadeCompatibility.enabled();
         boolean mob = MOB.on() && !HudJadeCompatibility.hides(MOB,preferJade) && mobTypeEnabled(living);
         boolean player = PLAYER.on() && living instanceof Player;
@@ -330,9 +333,8 @@ public final class HudTarget {
             if (hearts <= Math.min((w - 8) / 8,20) && (threshold == 0 || max <= threshold)) {
                 for (int i = 0; i < hearts; i++) {
                     int hx = x + 4 + i * 8;
-                    var icons = HudVanilla.ICONS;
-                    hud.g.blit(icons,hx,y + 11,16,0,9,9);
-                    if (current > i * 2) hud.g.blit(icons,hx,y + 11,current >= i * 2 + 2 ? 52 : 61,0,9,9);
+                    HudVanilla.drawSprite(hud.g, "heart/container", hx, y + 11, 9, 9);
+                    if (current > i * 2) HudVanilla.drawSprite(hud.g, current >= i * 2 + 2 ? "heart/full" : "heart/half", hx, y + 11, 9, 9);
                 }
             } else {
                 hud.g.fill(x + 4,y + 14,x + w - 4,y + 17,1,0xFF353638);
@@ -376,9 +378,9 @@ public final class HudTarget {
 
     private static void addEnchantments(ItemStack stack,List<Component> lines) {
         int count = 0, limit = PLAYER_LINES.get();
-        for (var entry : net.minecraft.world.item.enchantment.EnchantmentHelper.getEnchantments(stack).entrySet()) {
+        for (var entry : net.minecraft.world.item.enchantment.EnchantmentHelper.getEnchantmentsForCrafting(stack).entrySet()) {
             if (limit >= 0 && count++ >= limit) break;
-            lines.add(entry.getKey().getFullname(entry.getValue()));
+            lines.add(net.minecraft.world.item.enchantment.Enchantment.getFullname(entry.getKey(), entry.getIntValue()));
         }
     }
 
@@ -389,7 +391,7 @@ public final class HudTarget {
 
     private static String horseText(AbstractHorse horse) {
         double speed = horse.getAttributeValue(Attributes.MOVEMENT_SPEED) * 42.16;
-        double jump = horse.getCustomJump();
+        double jump = horse.getAttributeValue(Attributes.JUMP_STRENGTH);
         double height = 0;
         // Integrate vertical motion in a flat, unobstructed world, without external boosts.
         for (int tick = 0; tick < 60 && jump > 0; tick++) {

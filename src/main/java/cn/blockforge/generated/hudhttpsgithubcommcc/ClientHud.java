@@ -16,24 +16,24 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.ProjectileWeaponItem;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.LightLayer;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.ConfigScreenHandler;
-import net.minecraftforge.client.event.RegisterGuiOverlaysEvent;
-import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
-import net.minecraftforge.client.gui.overlay.ForgeGui;
-import net.minecraftforge.client.gui.overlay.VanillaGuiOverlay;
-import net.minecraftforge.client.settings.KeyConflictContext;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.ModLoadingContext;
-import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.fml.config.ModConfig;
-import net.minecraftforge.fml.event.lifecycle.FMLConstructModEvent;
+import com.mojang.blaze3d.systems.RenderSystem;
+import net.minecraft.resources.ResourceLocation;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
+import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
+import net.neoforged.neoforge.client.settings.KeyConflictContext;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModContainer;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.config.ModConfig;
 import org.joml.Matrix4f;
 import org.lwjgl.glfw.GLFW;
 import static cn.blockforge.generated.hudhttpsgithubcommcc.HudSettings.Widget.*;
 import static cn.blockforge.generated.hudhttpsgithubcommcc.HudOptions.*;
 
-@Mod.EventBusSubscriber(modid = GeneratedMod.MOD_ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
+@Mod(value = GeneratedMod.MOD_ID, dist = Dist.CLIENT)
 public final class ClientHud {
     static final KeyMapping SETTINGS = new KeyMapping("key.betterhud.settings", KeyConflictContext.IN_GAME,
             InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_U, "Better HUD-Reborn");
@@ -50,26 +50,36 @@ public final class ClientHud {
     private static final ItemStack ARROW_ICON = new ItemStack(Items.ARROW), BED_ICON = new ItemStack(Items.RED_BED);
     private static final Matrix4f READOUT_DEPTH = new Matrix4f().translation(0, 0, 12).scale(1, 1, 0.1F);
 
-    @SubscribeEvent public static void configure(FMLConstructModEvent event) {
-        ModLoadingContext.get().registerConfig(ModConfig.Type.CLIENT, HudSettings.spec(), "betterhud-client.toml");
-        ModLoadingContext.get().registerExtensionPoint(ConfigScreenHandler.ConfigScreenFactory.class,
-                () -> new ConfigScreenHandler.ConfigScreenFactory(HudScreen::new));
+    public ClientHud(ModContainer container, IEventBus modBus) {
+        container.registerConfig(ModConfig.Type.CLIENT, HudSettings.spec(), "betterhud-client.toml");
+        container.registerExtensionPoint(IConfigScreenFactory.class, (mod, parent) -> new HudScreen(parent));
+        modBus.addListener(ClientHud::keys);
+        modBus.addListener(ClientHud::register);
     }
-    @SubscribeEvent public static void keys(RegisterKeyMappingsEvent event) { event.register(SETTINGS); event.register(TOGGLE); }
-    @SubscribeEvent public static void register(RegisterGuiOverlaysEvent event) {
-        event.registerBelow(VanillaGuiOverlay.CHAT_PANEL.id(), "readouts",
-                (gui, graphics, partialTick, width, height) -> draw(gui, graphics, width, height));
+
+    private static void keys(RegisterKeyMappingsEvent event) { event.register(SETTINGS); event.register(TOGGLE); }
+
+    private static void register(RegisterGuiLayersEvent event) {
+        HudVanilla.registerLayers(event);
+        event.registerAbove(VanillaGuiLayers.CHAT, ResourceLocation.fromNamespaceAndPath(GeneratedMod.MOD_ID, "readouts"),
+                (graphics, partialTick) -> draw(graphics));
     }
-    private static void draw(ForgeGui gui, GuiGraphics graphics, int width, int height) {
+
+    static boolean debugVisible(Minecraft mc) { return mc.getDebugOverlay().showDebugScreen(); }
+
+    private static void draw(GuiGraphics graphics) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null || mc.screen instanceof HudLayoutScreen
-                || !active() || mc.options.hideGui || (HIDE_DEBUG.get() && mc.options.renderDebug)) return;
+                || !active() || mc.options.hideGui || (HIDE_DEBUG.get() && debugVisible(mc))) return;
         graphics.flush();
-        gui.setupOverlayRenderState(true, true);
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.enableDepthTest();
         try {
-            drawReadouts(graphics, width, height, null);
+            drawReadouts(graphics, graphics.guiWidth(), graphics.guiHeight(), null);
         } finally {
-            gui.setupOverlayRenderState(true, true);
+            RenderSystem.enableBlend();
+            RenderSystem.defaultBlendFunc();
         }
     }
 
@@ -83,10 +93,10 @@ public final class ClientHud {
         var pose = graphics.pose();
         pose.pushPose();
         try {
-            // Gameplay readouts stay below chat. The workspace has no chat and owns both preview layers.
+            // The workspace has no gameplay chat and draws its previews on a separate depth range.
             if (editor != null) pose.translate(0, 0, 40);
             // Compress only the depth range, without changing lighting normals on item icons.
-            pose.mulPoseMatrix(READOUT_DEPTH);
+            pose.last().pose().mul(READOUT_DEPTH);
             HudCanvas hud = new HudCanvas(graphics, width, height, editor);
             if (editor == null) HudEffects.render(hud);
             readouts(hud);
@@ -114,8 +124,10 @@ public final class ClientHud {
             String z = precision == 0 ? "" + pos.getZ() : decimal(p.getZ(),precision);
             int c = color(COORDINATES,0x90E9FF);
             if (SPACED.get()) for (String axis : new String[]{"X: " + x,"Y: " + y,"Z: " + z}) hud.badge(COORDINATES,axis,c);
-            else if (CLASSIC.get()) hud.compactCoordinateRow("X: " + x + "  Y: " + y + "  Z: " + z,c);
-            else hud.line(COORDINATES,x + "  " + y + "  " + z,c);
+            else if (CLASSIC.get()) {
+                String coords = "X: " + x + "  Y: " + y + "  Z: " + z;
+                hud.compactCoordinateRow(coords,c);
+            } else hud.line(COORDINATES,x + "  " + y + "  " + z,c);
         }
         if (SPEED.on()) hud.speedometer(HudSpeed.text(),color(SPEED,0x90E9FF));
         if (ELYTRA_FLIGHT.on()) HudElytra.render(hud);
@@ -253,7 +265,7 @@ public final class ClientHud {
             for (boolean good : new boolean[]{true,false}) {
                 var icons = new ArrayList<net.minecraft.world.effect.MobEffectInstance>();
                 for (var effect : activeEffects)
-                    if (effect.showIcon() && effect.getEffect().isBeneficial() == good) icons.add(effect);
+                    if (effect.showIcon() && effect.getEffect().value().isBeneficial() == good) icons.add(effect);
                 int columns = Math.max(1,(int)(hud.width / (POTIONS.zoom() * 38)));
                 for (int i = 0; i < icons.size(); i += columns) {
                     var row = icons.subList(i,Math.min(i + columns,icons.size()));
@@ -267,9 +279,9 @@ public final class ClientHud {
         }
         for (var effect : activeEffects) {
             if (!effect.showIcon()) continue;
-            String name = effect.getEffect().getDisplayName().getString();
+            String name = effect.getEffect().value().getDisplayName().getString();
             if (effect.getAmplifier() > 0) name += " " + (effect.getAmplifier() + 1);
-            if (EFFECT_TIME.get()) name += "  " + MobEffectUtil.formatDuration(effect,1F).getString();
+            if (EFFECT_TIME.get()) name += "  " + MobEffectUtil.formatDuration(effect,1F,hud.mc.level.tickRateManager().tickrate()).getString();
             hud.effect(name,effect);
         }
     }
@@ -284,14 +296,9 @@ public final class ClientHud {
             var bar = hud.vanillaBox(EXPERIENCE);
             String left = Integer.toString(progress), right = Integer.toString(required - progress);
             int y = bar.y() + bar.height() - 6;
-            int leftWidth = hud.font.width(left), rightWidth = hud.font.width(right);
-            int rightX = bar.x() + bar.width() - rightWidth;
-            // The numbers intentionally overlay the XP bar, but other HUD widgets must still avoid them.
-            hud.reserveOverlay(new HudCanvas.Box(bar.x(),y,leftWidth + 1,hud.font.lineHeight));
-            hud.reserveOverlay(new HudCanvas.Box(rightX,y,rightWidth + 1,hud.font.lineHeight));
             hud.fullscreen(XP,() -> {
                 hud.g.drawString(hud.font,left,bar.x(),y,c);
-                hud.g.drawString(hud.font,right,rightX,y,c);
+                hud.g.drawString(hud.font,right,bar.x() + bar.width() - hud.font.width(right),y,c);
             });
         } else hud.badge(XP,HudCanvas.text("progress",progress,required,required - progress),c);
         if (XP_TOTAL.get()) {

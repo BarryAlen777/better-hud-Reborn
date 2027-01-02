@@ -6,8 +6,8 @@ import net.minecraft.resources.ResourceLocation;
 import static cn.blockforge.generated.hudhttpsgithubcommcc.HudSettings.Widget.*;
 
 final class HudEffects {
-    private static final ResourceLocation SPLAT = new ResourceLocation("betterhud","textures/gui/damage_splat.png");
-    private static final ResourceLocation DROP = new ResourceLocation("betterhud","textures/gui/water_drop.png");
+    private static final ResourceLocation SPLAT = ResourceLocation.fromNamespaceAndPath("betterhud","textures/gui/damage_splat.png");
+    private static final ResourceLocation DROP = ResourceLocation.fromNamespaceAndPath("betterhud","textures/gui/water_drop.png");
 
     static void render(HudCanvas hud) {
         float blood = BLOOD.on() ? HudActivity.hit() : 0;
